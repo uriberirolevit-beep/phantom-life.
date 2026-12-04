@@ -1,10 +1,94 @@
-<!DOCTYPE html>
-<html>
+
+<!doctype html>
+<html lang="en">
 <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171225">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
   <title>Phantom Life</title>
 </head>
 <body>
-  <h1>PHANTOM LIFE</h1>
-  <p>Your second life starts now.</p>
+  <header>
+    <h1>PHANTOM LIFE</h1>
+    <p>YOUR SECOND LIFE STARTS NOW</p>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <small>PLAYER LEVEL</small>
+        <strong id="level">1</strong>
+        <span id="xp">0 XP</span>
+      </div>
+      <div class="progress"><i id="xpbar"></i></div>
+    </section>
+
+    <nav>
+      <button data-tab="home" class="active">Home</button>
+      <button data-tab="activities">Tasks &amp; Missions</button>
+      <button data-tab="stats">Train</button>
+      <button data-tab="confidants">Confidants</button>
+      <button data-tab="backup">Backup</button>
+    </nav>
+
+    <section id="view"></section>
+  </main>
+
+  <dialog id="editor">
+    <form method="dialog" id="editform">
+      <h2 id="editheading">Add activity</h2>
+      <input type="hidden" id="editid">
+      <label>Title<input id="title" required maxlength="100"></label>
+      <label>Type
+        <select id="kind">
+          <option>Task</option>
+          <option>Mission</option>
+        </select>
+      </label>
+      <label>Repeat
+        <select id="repeat">
+          <option value="once">One-time</option>
+          <option>Daily</option>
+          <option>Weekly</option>
+        </select>
+      </label>
+      <label>Train reward
+        <input id="reward" type="number" min="0" max="1000" value="10">
+      </label>
+      <label>Train stat
+        <select id="stat">
+          <option>Knowledge</option>
+          <option>Guts</option>
+          <option>Proficiency</option>
+          <option>Kindness</option>
+          <option>Charm</option>
+          <option>None</option>
+        </select>
+      </label>
+      <div class="actions">
+        <button value="cancel" class="secondary">Cancel</button>
+        <button id="saveactivity" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="personeditor">
+    <form method="dialog" id="personform">
+      <h2>Add Confidant</h2>
+      <label>Name<input id="personname" required maxlength="70"></label>
+      <label>Story<textarea id="personstory" rows="3"></textarea></label>
+      <div class="actions">
+        <button value="cancel" class="secondary">Cancel</button>
+        <button value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
 </body>
 </html>
