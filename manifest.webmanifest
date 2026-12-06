@@ -7,8 +7,8 @@
   "theme_color": "#171225",
   "icons": [
     {
-      "src": "./IMG_0434.jpeg",
-      "sizes": "any",
+      "src": "./phantom-life-icon-square.jpg",
+      "sizes": "1080x1080",
       "type": "image/jpeg",
       "purpose": "any"
     }
