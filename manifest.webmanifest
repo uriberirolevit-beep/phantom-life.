@@ -4,5 +4,13 @@
   "start_url": "./",
   "display": "standalone",
   "background_color": "#100d18",
-  "theme_color": "#171225"
+  "theme_color": "#171225",
+  "icons": [
+    {
+      "src": "./IMG_0434.jpeg",
+      "sizes": "any",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
 }
