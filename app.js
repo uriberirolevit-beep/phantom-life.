@@ -1,4 +1,4 @@
-/* PHANTOM LIFE — expanded web edition — hangout XP rewards and manual progression downgrades */
+/* PHANTOM LIFE — expanded web edition */
 (() => {
   'use strict';
 
@@ -15,22 +15,8 @@
   };
 
   const $ = (s,root=document) => root.querySelector(s);
-
-  const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({
-    '&':'&amp;',
-    '<':'&lt;',
-    '>':'&gt;',
-    '"':'&quot;',
-    "'":'&#39;'
-  }[c]));
-
-  const uid = () =>
-    crypto.randomUUID
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
-  const clampInt = (value,min,max) =>
-    Math.max(min,Math.min(max,Math.floor(Number(value)||0)));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const uid = () => crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
   const fresh = () => ({
     xp:0,
@@ -45,14 +31,11 @@
 
   try {
     const old = JSON.parse(localStorage.getItem(KEY)||'null');
-    if(old && typeof old==='object') {
-      state={...fresh(),...old};
-    }
+    if(old && typeof old==='object') state={...fresh(),...old};
   } catch(e) {
     console.warn('Could not load saved Phantom Life data',e);
   }
 
-  // Normalize earlier records without deleting existing progress.
   state.tasks = Array.isArray(state.tasks) ? state.tasks : [];
   state.missions = Array.isArray(state.missions) ? state.missions : [];
 
@@ -64,7 +47,7 @@
         description:c.description||'',
         paragraph:c.paragraph||c.story||'',
         tasks:Array.isArray(c.tasks)?c.tasks:[],
-        progressPoints:Number(c.progressPoints ?? c.rankPoints ?? 0),
+        progressPoints:Number(c.progressPoints??c.rankPoints??0),
         hangouts:Array.isArray(c.hangouts)?c.hangouts:[],
         legacyHangoutsCompleted:Number(c.legacyHangoutsCompleted||c.hangoutsCompleted||0)
       }))
@@ -81,10 +64,16 @@
       }))
     : [];
 
-  state.stats = state.stats && typeof state.stats==='object'
-    ? state.stats
-    : {};
+  // Older hangouts receive zero XP by default.
+  state.confidants.forEach(c=>c.hangouts.forEach(h=>{
+    h.xpEarned=Math.max(0,Number(h.xpEarned||0));
+  }));
 
+  state.groups.forEach(g=>g.hangouts.forEach(h=>{
+    h.xpEarned=Math.max(0,Number(h.xpEarned||0));
+  }));
+
+  state.stats = state.stats && typeof state.stats==='object' ? state.stats : {};
   STATS.forEach(s=>{
     const v=state.stats[s];
     state.stats[s]=v&&typeof v==='object'
@@ -98,6 +87,380 @@
   let tab='home';
   let activeConfidant=null;
   let activeGroup=null;
+
+  const css = `
+  :root{
+    color-scheme:dark;
+    --bg:#100d18;
+    --panel:#1b1628;
+    --panel2:#241c35;
+    --purple:#a78bfa;
+    --purple2:#7c3aed;
+    --muted:#b9b1c8;
+    --line:#3b3150;
+    --green:#6ee7b7;
+    --red:#fca5a5;
+  }
+
+  *{box-sizing:border-box}
+
+  body{
+    margin:0;
+    background:var(--bg);
+    color:#f7f3ff;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    overflow-wrap:anywhere;
+  }
+
+  button,input,textarea,select{font:inherit}
+  button{cursor:pointer}
+
+  #pl-app{
+    width:100%;
+    max-width:900px;
+    margin:auto;
+    padding:18px 14px 90px;
+  }
+
+  .top{text-align:center;padding:12px 0 18px}
+  .top h1{font-size:30px;letter-spacing:2px;margin:0;font-weight:900}
+  .top p{color:var(--muted);font-size:11px;letter-spacing:3px;margin:7px 0}
+
+  .tabs{
+    display:flex;
+    gap:7px;
+    overflow-x:auto;
+    padding:8px 0 14px;
+    position:sticky;
+    top:0;
+    background:var(--bg);
+    z-index:5;
+  }
+
+  .tabs button{
+    white-space:nowrap;
+    flex:none;
+    border:1px solid var(--line);
+    background:var(--panel);
+    color:var(--muted);
+    padding:10px 13px;
+    border-radius:12px;
+  }
+
+  .tabs button.active{
+    background:var(--purple2);
+    color:white;
+    border-color:var(--purple2);
+  }
+
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:16px;
+    padding:16px;
+    margin:12px 0;
+    min-width:0;
+    max-width:100%;
+  }
+
+  .panel h2,.panel h3{margin:0 0 12px}
+  .muted,.sub{color:var(--muted)}
+  .small{font-size:12px}
+
+  .grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(135px,1fr));
+    gap:10px;
+  }
+
+  .metric{
+    background:var(--panel2);
+    border-radius:13px;
+    padding:15px;
+    text-align:center;
+    min-width:0;
+  }
+
+  .metric b{
+    display:block;
+    font-size:27px;
+    color:var(--purple);
+    margin:5px;
+  }
+
+  .metric span{font-size:11px;color:var(--muted);font-weight:700}
+
+  .bar{
+    height:9px;
+    background:#382d4b;
+    border-radius:99px;
+    overflow:hidden;
+    margin:9px 0;
+  }
+
+  .bar i{
+    display:block;
+    height:100%;
+    background:var(--purple2);
+    border-radius:99px;
+  }
+
+  .row{
+    display:flex;
+    align-items:flex-start;
+    gap:10px;
+    min-width:0;
+  }
+
+  .grow{flex:1;min-width:0}
+  .item{padding:13px 0;border-bottom:1px solid var(--line);min-width:0}
+  .item:last-child{border:0}
+
+  .item h3{
+    font-size:16px;
+    margin:0 0 5px;
+    overflow-wrap:anywhere;
+    word-break:normal;
+  }
+
+  .actions{
+    display:flex;
+    gap:7px;
+    flex-wrap:wrap;
+    margin-top:9px;
+    min-width:0;
+  }
+
+  .btn{
+    border:0;
+    border-radius:10px;
+    padding:10px 13px;
+    background:var(--purple2);
+    color:white;
+    font-weight:700;
+    max-width:100%;
+  }
+
+  .btn.secondary{
+    background:var(--panel2);
+    border:1px solid var(--line);
+    color:#eee;
+  }
+
+  .btn.danger{background:#642d3a}
+  .btn.tiny{padding:7px 10px;font-size:12px}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+
+  .pill{
+    display:inline-block;
+    background:#342749;
+    color:#d7c8ff;
+    padding:4px 8px;
+    border-radius:99px;
+    font-size:11px;
+    margin:2px;
+  }
+
+  .done{color:var(--green)}
+  label{display:block;font-size:13px;color:var(--muted);margin:11px 0 5px}
+
+  input,textarea,select{
+    display:block;
+    width:100%;
+    min-width:0;
+    max-width:100%;
+    background:#110e19;
+    color:white;
+    border:1px solid var(--line);
+    border-radius:9px;
+    padding:11px;
+    overflow-wrap:anywhere;
+  }
+
+  textarea{
+    min-height:90px;
+    resize:vertical;
+    line-height:1.5;
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+  }
+
+  input[type=checkbox]{
+    width:auto;
+    flex:none;
+    accent-color:var(--purple);
+  }
+
+  .fieldrow{
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:10px;
+    min-width:0;
+  }
+
+  .empty{color:var(--muted);padding:14px 0}
+  .modal{
+    position:fixed;
+    inset:0;
+    background:#000b;
+    z-index:20;
+    display:flex;
+    align-items:flex-end;
+    justify-content:center;
+    padding:12px;
+  }
+
+  .modalbox{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:18px 18px 12px 12px;
+    padding:18px;
+    width:min(100%,650px);
+    max-height:90vh;
+    overflow:auto;
+    min-width:0;
+  }
+
+  .modalbox h2{margin:0 0 12px}
+
+  .modalfoot{
+    display:flex;
+    gap:8px;
+    margin-top:16px;
+  }
+
+  .modalfoot button{flex:1;min-width:0}
+  .membercheck{display:flex;gap:9px;align-items:center;padding:8px 0}
+  .membercheck label{margin:0;color:white}
+  .topline{
+    display:flex;
+    justify-content:space-between;
+    align-items:flex-start;
+    gap:10px;
+    min-width:0;
+    flex-wrap:wrap;
+  }
+
+  .topline h2{margin:0}
+  .note{font-size:12px;color:var(--muted);line-height:1.5}
+  .completed{opacity:.75}
+  .statline{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .swatches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+
+  .swatch{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    padding:12px;
+    border:1px solid var(--line);
+    border-radius:12px;
+    background:var(--panel2);
+    color:white;
+    text-align:left;
+    min-width:0;
+  }
+
+  .swatch.active{border:2px solid var(--purple);padding:11px}
+  .swatch i{
+    width:28px;
+    height:28px;
+    border-radius:50%;
+    display:block;
+    flex:none;
+    border:2px solid #ffffff55;
+  }
+
+  .formhint{font-size:12px;color:var(--muted);line-height:1.5;margin:8px 0}
+
+  /* Each Task and Mission has its own independent card. */
+  .activity-list{
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+    margin-top:12px;
+  }
+
+  .activity-card{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:16px;
+    padding:14px;
+    margin:0;
+    width:100%;
+    min-width:0;
+    overflow:hidden;
+  }
+
+  .activity-card .activity-main{
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    gap:12px;
+    min-width:0;
+  }
+
+  .activity-card .activity-info{
+    flex:1;
+    min-width:0;
+    overflow-wrap:anywhere;
+  }
+
+  .activity-card .activity-controls{
+    display:flex;
+    flex-wrap:wrap;
+    justify-content:flex-start;
+    gap:7px;
+    margin-top:10px;
+    min-width:0;
+  }
+
+  .activity-card .activity-title{
+    margin:0 0 7px;
+    font-size:16px;
+    line-height:1.4;
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+    word-break:normal;
+  }
+
+  .activity-card .activity-meta{
+    display:flex;
+    flex-wrap:wrap;
+    gap:4px;
+  }
+
+  .activity-card .activity-actions{
+    display:flex;
+    flex-wrap:wrap;
+    gap:7px;
+    flex:none;
+    max-width:100%;
+  }
+
+  .text-content,.item p,.panel p,.note{
+    overflow-wrap:anywhere;
+    word-break:normal;
+    white-space:pre-wrap;
+  }
+
+  @media(max-width:480px){
+    #pl-app{padding-left:11px;padding-right:11px}
+    .activity-card .activity-main{display:block}
+    .activity-card .activity-actions{margin-top:10px}
+    .fieldrow{grid-template-columns:1fr}
+  }
+
+  @media(min-width:650px){
+    .modal{align-items:center}
+    .modalbox{border-radius:18px}
+    .top h1{font-size:36px}
+  }
+  `;
+
+  const style=document.createElement('style');
+  style.textContent=css;
+  document.head.appendChild(style);
 
   document.body.innerHTML=`
     <main id="pl-app">
@@ -119,73 +482,46 @@
     localStorage.setItem(KEY,JSON.stringify(state));
   }
 
-  function resizeTextareas(root=document){
-    root.querySelectorAll('textarea').forEach(el=>{
-      el.style.height='auto';
-      el.style.height=Math.max(el.scrollHeight,100)+'px';
-    });
-  }
-
   function rankInfo(points=0){
-    let rank=1;
-    let remaining=Math.max(0,Number(points)||0);
-
+    let rank=1,remaining=Math.max(0,Number(points)||0);
     while(rank<10){
       let need=Math.max(3,rank+2);
-
-      if(remaining<need){
-        return {rank,earned:remaining,required:need};
-      }
-
+      if(remaining<need)return{rank,earned:remaining,required:need};
       remaining-=need;
       rank++;
     }
-
-    return {rank:10,earned:0,required:0};
+    return{rank:10,earned:0,required:0};
   }
 
   function statInfo(name){
     let x=state.stats[name]||{level:1,train:0};
     let level=Math.max(1,Math.min(100,x.level||1));
     let remaining=Math.max(0,x.train||0);
-
     while(level<100){
       let need=100+(level-1)*25;
-
-      if(remaining<need){
-        return {level,earned:remaining,required:need};
-      }
-
+      if(remaining<need)return{level,earned:remaining,required:need};
       remaining-=need;
       level++;
     }
-
-    return {level:100,earned:0,required:0};
+    return{level:100,earned:0,required:0};
   }
 
   function period(freq){
     let d=new Date();
-
     if(freq==='Daily'){
       return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
     }
-
     let u=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
     let day=u.getUTCDay()||7;
-
     u.setUTCDate(u.getUTCDate()+4-day);
-
     let year=u.getUTCFullYear();
     let start=new Date(Date.UTC(year,0,1));
     let week=Math.ceil((((u-start)/86400000)+1)/7);
-
     return `${year}-W${String(week).padStart(2,'0')}`;
   }
 
   function isDone(a){
-    return a.recurrence
-      ? a.lastCompletedPeriod===period(a.recurrence)
-      : !!a.isCompleted;
+    return a.recurrence ? a.lastCompletedPeriod===period(a.recurrence) : !!a.isCompleted;
   }
 
   function modal(title,body,onSubmit){
@@ -209,7 +545,15 @@
       onSubmit(new FormData(e.currentTarget));
     };
 
-    resizeTextareas(modalRoot);
+    // Make text areas expand naturally as text is entered.
+    modalRoot.querySelectorAll('textarea').forEach(textarea=>{
+      const resize=()=>{
+        textarea.style.height='auto';
+        textarea.style.height=Math.max(textarea.scrollHeight,90)+'px';
+      };
+      textarea.addEventListener('input',resize);
+      resize();
+    });
   }
 
   function closeModal(){
@@ -217,38 +561,16 @@
   }
 
   function field(label,name,value='',type='text',extra=''){
-    return `
-      <label>${esc(label)}</label>
-      <input
-        name="${esc(name)}"
-        type="${type}"
-        value="${esc(value)}"
-        ${extra}
-      >
-    `;
+    return `<label>${esc(label)}</label><input name="${esc(name)}" type="${type}" value="${esc(value)}" ${extra}>`;
   }
 
   function area(label,name,value=''){
-    return `
-      <label>${esc(label)}</label>
-      <textarea name="${esc(name)}">${esc(value)}</textarea>
-    `;
+    return `<label>${esc(label)}</label><textarea name="${esc(name)}">${esc(value)}</textarea>`;
   }
 
   function select(label,name,options,value){
-    return `
-      <label>${esc(label)}</label>
-      <select name="${esc(name)}">
-        ${options.map(o=>`
-          <option ${o===value?'selected':''}>${esc(o)}</option>
-        `).join('')}
-      </select>
-    `;
+    return `<label>${esc(label)}</label><select name="${esc(name)}">${options.map(o=>`<option ${o===value?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
   }
-
-  // -----------------------------------------------------
-  // TASKS AND MISSIONS
-  // -----------------------------------------------------
 
   function activityForm(kind,item){
     let a=item||{
@@ -262,52 +584,44 @@
 
     let frequencies=['One-time','Daily','Weekly'];
 
-    modal(
-      `${item?'Edit':'New'} ${kind}`,
-      `
-        ${field('Name','title',a.title)}
-        <div class="fieldrow">
-          ${select('Frequency','recurrence',frequencies,a.recurrence||'One-time')}
-          ${select('Priority','priority',['Low','Medium','High'],a.priority||'Medium')}
-        </div>
-        ${field('Deadline (optional)','dueDate',a.dueDate||'','date')}
-        <p class="formhint">
-          When you complete this ${kind.toLowerCase()}, you will choose the Train category and amount for that completion.
-        </p>
-      `,
-      f=>{
-        let title=f.get('title').trim();
-        if(!title)return;
+    modal(`${item?'Edit':'New'} ${kind}`,`
+      ${field('Name','title',a.title)}
+      <div class="fieldrow">
+        ${select('Frequency','recurrence',frequencies,a.recurrence||'One-time')}
+        ${select('Priority','priority',['Low','Medium','High'],a.priority||'Medium')}
+      </div>
+      ${field('Deadline (optional)','dueDate',a.dueDate||'','date')}
+      <p class="formhint">When you complete this ${kind.toLowerCase()}, you will choose the Train category and amount for that completion.</p>
+    `,f=>{
+      let title=f.get('title').trim();
+      if(!title)return;
 
-        let recurrence=f.get('recurrence');
+      let recurrence=f.get('recurrence');
 
-        let updated={
-          ...a,
-          id:a.id||uid(),
-          title,
-          recurrence:recurrence==='One-time'?'':recurrence,
-          dueDate:f.get('dueDate')||'',
-          priority:f.get('priority'),
-          isCompleted:a.recurrence!==recurrence?false:!!a.isCompleted,
-          lastCompletedPeriod:a.recurrence!==recurrence
-            ? ''
-            : (a.lastCompletedPeriod||'')
-        };
+      let updated={
+        ...a,
+        id:a.id||uid(),
+        title,
+        recurrence:recurrence==='One-time'?'':recurrence,
+        dueDate:f.get('dueDate')||'',
+        priority:f.get('priority'),
+        isCompleted:a.recurrence!==recurrence?false:!!a.isCompleted,
+        lastCompletedPeriod:a.recurrence!==recurrence?'':(a.lastCompletedPeriod||'')
+      };
 
-        delete updated.trainStat;
-        delete updated.trainReward;
+      delete updated.trainStat;
+      delete updated.trainReward;
 
-        let list=kind==='Task'?state.tasks:state.missions;
-        let i=list.findIndex(x=>x.id===updated.id);
+      let list=kind==='Task'?state.tasks:state.missions;
+      let i=list.findIndex(x=>x.id===updated.id);
 
-        if(i<0)list.push(updated);
-        else list[i]=updated;
+      if(i<0)list.push(updated);
+      else list[i]=updated;
 
-        save();
-        closeModal();
-        render();
-      }
-    );
+      save();
+      closeModal();
+      render();
+    });
   }
 
   function completeActivity(kind,id){
@@ -316,48 +630,35 @@
 
     if(!a||isDone(a))return;
 
-    modal(
-      `Complete ${kind}`,
-      `
-        ${select('Overall XP reward','awardXP',['Yes','No'],'Yes')}
-        ${select('Train category','trainStat',['None',...STATS],'None')}
-        ${field('Train amount','trainAmount',0,'number','min="0" max="1000" step="1"')}
-        <p class="formhint">
-          Choose whether to receive the 10 overall XP reward. Then choose your Train reward. Select None or enter 0 if you do not want Train.
-        </p>
-      `,
-      f=>{
-        const awardXP=f.get('awardXP')==='Yes';
-        const stat=f.get('trainStat');
-        const amount=clampInt(f.get('trainAmount'),0,1000);
+    modal(`Complete ${kind}`,`
+      ${select('Overall XP reward','awardXP',['Yes','No'],'Yes')}
+      ${select('Train category','trainStat',['None',...STATS],'None')}
+      ${field('Train amount','trainAmount',0,'number','min="0" max="1000" step="1"')}
+      <p class="formhint">Choose whether to receive the 10 overall XP reward. Then choose your Train reward. Select None or enter 0 if you do not want Train.</p>
+    `,f=>{
+      const awardXP=f.get('awardXP')==='Yes';
+      const stat=f.get('trainStat');
+      const amount=Math.max(0,Math.min(1000,Math.floor(Number(f.get('trainAmount')||0))));
 
-        if(a.recurrence){
-          a.lastCompletedPeriod=period(a.recurrence);
-        } else {
-          a.isCompleted=true;
-        }
+      if(a.recurrence)a.lastCompletedPeriod=period(a.recurrence);
+      else a.isCompleted=true;
 
-        if(awardXP)state.xp+=10;
+      if(awardXP)state.xp+=10;
 
-        if(stat!=='None'&&amount>0&&STATS.includes(stat)){
-          let x=state.stats[stat]||{level:1,train:0};
-
-          if(statInfo(stat).level<100){
-            x.train+=amount;
-          }
-
-          state.stats[stat]=x;
-        }
-
-        save();
-        closeModal();
-        render();
+      if(stat!=='None'&&amount>0&&STATS.includes(stat)){
+        let x=state.stats[stat]||{level:1,train:0};
+        if(statInfo(stat).level<100)x.train+=amount;
+        state.stats[stat]=x;
       }
-    );
+
+      save();
+      closeModal();
+      render();
+    });
   }
 
   function deleteActivity(kind,id){
-    if(!confirm('Delete this '+kind.toLowerCase()+'?'))return;
+    if(!confirm(`Delete this ${kind.toLowerCase()}?`))return;
 
     let key=kind==='Task'?'tasks':'missions';
     state[key]=state[key].filter(x=>x.id!==id);
@@ -375,69 +676,40 @@
         <button class="btn" data-add-activity="${kind}">+ Add ${kind}</button>
       </div>
 
-      ${
-        list.length
-          ? list.map(a=>{
-              let done=isDone(a);
-
-              return `
-                <div class="panel activity-card ${done?'completed':''}">
-                  <div class="activity-main">
-                    <h3>${esc(a.title)}</h3>
-
+      <div class="activity-list">
+        ${list.length?list.map(a=>{
+          let done=isDone(a);
+          return `
+            <article class="activity-card ${done?'completed':''}">
+              <div class="activity-main">
+                <div class="activity-info">
+                  <h3 class="activity-title">${esc(a.title)}</h3>
+                  <div class="activity-meta">
                     <span class="pill">${esc(a.recurrence||'One-time')}</span>
-
-                    ${a.priority
-                      ? `<span class="pill">${esc(a.priority)} priority</span>`
-                      : ''
-                    }
-
-                    ${a.dueDate
-                      ? `<span class="pill">Due ${esc(a.dueDate)}</span>`
-                      : ''
-                    }
-
-                    <div class="sub small">
-                      Train reward is chosen when completed
-                    </div>
-
-                    ${
-                      done
-                        ? '<div class="done small">✓ Completed for this period</div>'
-                        : ''
-                    }
+                    ${a.priority?`<span class="pill">${esc(a.priority)} priority</span>`:''}
+                    ${a.dueDate?`<span class="pill">Due ${esc(a.dueDate)}</span>`:''}
                   </div>
-
-                  <div class="activity-actions">
-                    ${
-                      done
-                        ? ''
-                        : `<button class="btn tiny" data-complete-activity="${kind}" data-id="${a.id}">Complete ${kind}</button>`
-                    }
-
-                    <button class="btn tiny secondary" data-edit-activity="${kind}" data-id="${a.id}">
-                      Edit
-                    </button>
-
-                    <button class="btn tiny danger" data-delete-activity="${kind}" data-id="${a.id}">
-                      Delete
-                    </button>
-                  </div>
+                  <div class="sub small">Train reward is chosen when completed</div>
                 </div>
-              `;
-            }).join('')
-          : `
-            <div class="panel">
-              <p class="empty">Nothing here yet. Add your first ${kind.toLowerCase()}.</p>
-            </div>
-          `
-      }
+
+                <div class="activity-actions">
+                  <button class="btn tiny secondary" data-edit-activity="${kind}" data-id="${a.id}">Edit</button>
+                  <button class="btn tiny danger" data-delete-activity="${kind}" data-id="${a.id}">Delete</button>
+                </div>
+              </div>
+
+              <div class="activity-controls">
+                ${done
+                  ?'<span class="done small">✓ Completed for this period</span>'
+                  :`<button class="btn tiny" data-complete-activity="${kind}" data-id="${a.id}">Complete ${kind}</button>`
+                }
+              </div>
+            </article>
+          `;
+        }).join(''):`<p class="empty">Nothing here yet. Add your first ${kind.toLowerCase()}.</p>`}
+      </div>
     `;
   }
-
-  // -----------------------------------------------------
-  // HOME
-  // -----------------------------------------------------
 
   function homePage(){
     let t=state.tasks.length;
@@ -448,118 +720,50 @@
 
     return `
       <div class="grid">
-        <div class="metric">
-          <span>PLAYER LEVEL</span>
-          <b>${level}</b>
-          <small class="sub">${state.xp%100}/100 XP</small>
-        </div>
-
-        <div class="metric">
-          <span>TOTAL XP</span>
-          <b>${state.xp}</b>
-          <small class="sub">Experience</small>
-        </div>
-
-        <div class="metric">
-          <span>TASKS</span>
-          <b>${t}</b>
-          <small class="sub">Total</small>
-        </div>
-
-        <div class="metric">
-          <span>MISSIONS</span>
-          <b>${m}</b>
-          <small class="sub">Total</small>
-        </div>
-
-        <div class="metric">
-          <span>CONFIDANTS</span>
-          <b>${c}</b>
-          <small class="sub">Relationships</small>
-        </div>
-
-        <div class="metric">
-          <span>GROUPS</span>
-          <b>${g}</b>
-          <small class="sub">Group relationships</small>
-        </div>
+        <div class="metric"><span>PLAYER LEVEL</span><b>${level}</b><small class="sub">${state.xp%100}/100 XP</small></div>
+        <div class="metric"><span>TOTAL XP</span><b>${state.xp}</b><small class="sub">Experience</small></div>
+        <div class="metric"><span>TASKS</span><b>${t}</b><small class="sub">Total</small></div>
+        <div class="metric"><span>MISSIONS</span><b>${m}</b><small class="sub">Total</small></div>
+        <div class="metric"><span>CONFIDANTS</span><b>${c}</b><small class="sub">Relationships</small></div>
+        <div class="metric"><span>GROUPS</span><b>${g}</b><small class="sub">Group relationships</small></div>
       </div>
 
       <div class="panel">
         <h2>EXPERIENCE</h2>
-        <div class="bar">
-          <i style="width:${state.xp%100}%"></i>
-        </div>
-        <div class="sub small">
-          ${state.xp%100} / 100 XP to next player level
-        </div>
+        <div class="bar"><i style="width:${state.xp%100}%"></i></div>
+        <div class="sub small">${state.xp%100} / 100 XP to next player level</div>
         <div class="actions">
-          <button class="btn tiny secondary" data-downgrade-xp>
-            Downgrade XP
-          </button>
+          <button class="btn tiny secondary" data-downgrade-xp>Downgrade XP</button>
         </div>
       </div>
 
       <div class="panel">
         <h2>YOUR JOURNEY</h2>
-        <p class="note">
-          Build your stats through Train rewards, strengthen individual Confidant relationships, and develop group relationships through shared hangouts.
-        </p>
+        <p class="note">Build your stats through Train rewards, strengthen individual Confidant relationships, and develop group relationships through shared hangouts.</p>
       </div>
     `;
   }
 
-  // -----------------------------------------------------
-  // STATS
-  // -----------------------------------------------------
-
   function statsPage(){
-    return `
-      <h2>Social Stats</h2>
+    return `<h2>Social Stats</h2>${STATS.map(s=>{
+      let p=statInfo(s);
+      let raw=state.stats[s]||{level:1,train:0};
 
-      ${STATS.map(s=>{
-        let p=statInfo(s);
-        let raw=state.stats[s]||{level:1,train:0};
-
-        return `
-          <div class="panel">
-            <div class="statline">
-              <b>${s}</b>
-              <b>LEVEL ${p.level}</b>
-            </div>
-
-            ${
-              p.required
-                ? `
-                  <div class="bar">
-                    <i style="width:${Math.min(100,p.earned/p.required*100)}%"></i>
-                  </div>
-                  <div class="statline small sub">
-                    <span>${p.earned} / ${p.required} Train to next level</span>
-                    <span>${raw.train||0} total Train</span>
-                  </div>
-                `
-                : '<span class="done small">MAXIMUM LEVEL</span>'
-            }
-
-            <div class="actions">
-              <button
-                class="btn tiny secondary"
-                data-downgrade-stat="${s}"
-                ${Number(raw.train||0)>0?'':'disabled'}
-              >
-                Downgrade Train
-              </button>
-            </div>
+      return `
+        <div class="panel">
+          <div class="statline"><b>${s}</b><b>LEVEL ${p.level}</b></div>
+          ${p.required
+            ?`<div class="bar"><i style="width:${Math.min(100,p.earned/p.required*100)}%"></i></div>
+              <div class="statline small sub"><span>${p.earned} / ${p.required} Train to next level</span><span>${raw.train||0} total Train</span></div>`
+            :'<span class="done small">MAXIMUM LEVEL</span>'
+          }
+          <div class="actions">
+            <button class="btn tiny secondary" data-downgrade-stat="${s}" ${Number(raw.train||0)>0?'':'disabled'}>Downgrade Train</button>
           </div>
-        `;
-      }).join('')}
-    `;
+        </div>
+      `;
+    }).join('')}`;
   }
-
-  // -----------------------------------------------------
-  // CONFIDANTS AND GROUPS
-  // -----------------------------------------------------
 
   function confPage(){
     return `
@@ -568,116 +772,73 @@
         <button class="btn" data-add-confidant>+ Add Confidant</button>
       </div>
 
-      ${
-        state.confidants.length
-          ? state.confidants.map(c=>{
-              let p=rankInfo(c.progressPoints);
-
-              return `
-                <div class="panel">
-                  <div class="topline">
-                    <div class="grow">
-                      <h3>${esc(c.name)}</h3>
-                      <div class="sub small">${esc(c.description||'')}</div>
-                    </div>
-                    <b>RANK ${p.rank}</b>
-                  </div>
-
-                  <div class="bar">
-                    <i style="width:${p.required?p.earned/p.required*100:100}%"></i>
-                  </div>
-
-                  <div class="sub small">
-                    ${p.required?`${p.earned}/${p.required} points`:'MAX RANK'}
-                    · ${c.hangouts.filter(h=>h.completedAt).length+(c.legacyHangoutsCompleted||0)} completed hangouts
-                  </div>
-
-                  <div class="actions">
-                    <button class="btn tiny" data-open-conf="${c.id}">Open profile</button>
-                    <button class="btn tiny secondary" data-edit-conf="${c.id}">Edit</button>
-                    <button class="btn tiny secondary" data-downgrade-conf="${c.id}" ${c.progressPoints>0?'':'disabled'}>Downgrade</button>
-                    <button class="btn tiny danger" data-delete-conf="${c.id}">Delete</button>
-                  </div>
-                </div>
-              `;
-            }).join('')
-          : '<p class="empty">You have not added any Confidants yet.</p>'
-      }
+      ${state.confidants.length?state.confidants.map(c=>{
+        let p=rankInfo(c.progressPoints);
+        return `
+          <div class="panel">
+            <div class="topline">
+              <div class="grow">
+                <h3>${esc(c.name)}</h3>
+                <div class="sub small">${esc(c.description||'')}</div>
+              </div>
+              <b>RANK ${p.rank}</b>
+            </div>
+            <div class="bar"><i style="width:${p.required?p.earned/p.required*100:100}%"></i></div>
+            <div class="sub small">${p.required?`${p.earned}/${p.required} points`:'MAX RANK'} · ${c.hangouts.filter(h=>h.completedAt).length+(c.legacyHangoutsCompleted||0)} completed hangouts</div>
+            <div class="actions">
+              <button class="btn tiny" data-open-conf="${c.id}">Open profile</button>
+              <button class="btn tiny secondary" data-edit-conf="${c.id}">Edit</button>
+              <button class="btn tiny secondary" data-downgrade-conf="${c.id}" ${c.progressPoints>0?'':'disabled'}>Downgrade</button>
+              <button class="btn tiny danger" data-delete-conf="${c.id}">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join(''):'<p class="empty">You have not added any Confidants yet.</p>'}
 
       <div class="panel">
         <h3>Group Confidants</h3>
-
         <div class="actions">
-          <button class="btn" data-add-group ${state.confidants.length?'':'disabled'}>
-            + Create group
-          </button>
+          <button class="btn" data-add-group ${state.confidants.length?'':'disabled'}>+ Create group</button>
         </div>
 
-        ${
-          state.groups.length
-            ? state.groups.map(g=>{
-                let p=rankInfo(g.progressPoints);
-
-                return `
-                  <article class="item">
-                    <div class="topline">
-                      <b>${esc(g.name)}</b>
-                      <b>RANK ${p.rank}</b>
-                    </div>
-
-                    <div class="bar">
-                      <i style="width:${p.required?p.earned/p.required*100:100}%"></i>
-                    </div>
-
-                    <div class="sub small">
-                      ${g.members.length} members ·
-                      ${p.required?`${p.earned}/${p.required} points`:'MAX RANK'}
-                    </div>
-
-                    <div class="actions">
-                      <button class="btn tiny" data-open-group="${g.id}">Open group</button>
-                      <button class="btn tiny secondary" data-edit-group="${g.id}">Edit</button>
-                      <button class="btn tiny secondary" data-downgrade-group="${g.id}" ${g.progressPoints>0?'':'disabled'}>Downgrade</button>
-                      <button class="btn tiny danger" data-delete-group="${g.id}">Delete</button>
-                    </div>
-                  </article>
-                `;
-              }).join('')
-            : '<p class="empty">No groups created yet.</p>'
-        }
+        ${state.groups.length?state.groups.map(g=>{
+          let p=rankInfo(g.progressPoints);
+          return `
+            <article class="item">
+              <div class="topline"><b>${esc(g.name)}</b><b>RANK ${p.rank}</b></div>
+              <div class="bar"><i style="width:${p.required?p.earned/p.required*100:100}%"></i></div>
+              <div class="sub small">${g.members.length} members · ${p.required?`${p.earned}/${p.required} points`:'MAX RANK'}</div>
+              <div class="actions">
+                <button class="btn tiny" data-open-group="${g.id}">Open group</button>
+                <button class="btn tiny secondary" data-edit-group="${g.id}">Edit</button>
+                <button class="btn tiny secondary" data-downgrade-group="${g.id}" ${g.progressPoints>0?'':'disabled'}>Downgrade</button>
+                <button class="btn tiny danger" data-delete-group="${g.id}">Delete</button>
+              </div>
+            </article>
+          `;
+        }).join(''):'<p class="empty">No groups created yet.</p>'}
       </div>
     `;
   }
 
   function rankCard(label,points){
     let p=rankInfo(points);
-
     return `
       <div class="panel">
-        <div class="statline">
-          <b>${label}</b>
-          <b>RANK ${p.rank}/10</b>
-        </div>
-
-        ${
-          p.required
-            ? `
-              <div class="bar">
-                <i style="width:${p.earned/p.required*100}%"></i>
-              </div>
-              <div class="sub small">
-                ${p.earned} / ${p.required} points ·
-                ${p.required-p.earned} more to Rank ${p.rank+1}
-              </div>
-            `
-            : '<span class="done small">MAX RANK</span>'
+        <div class="statline"><b>${label}</b><b>RANK ${p.rank}/10</b></div>
+        ${p.required
+          ?`<div class="bar"><i style="width:${p.earned/p.required*100}%"></i></div>
+            <div class="sub small">${p.earned} / ${p.required} points · ${p.required-p.earned} more to Rank ${p.rank+1}</div>`
+          :'<span class="done small">MAX RANK</span>'
         }
       </div>
     `;
   }
 
   function confProfile(c){
-    let completed=c.hangouts.filter(h=>h.completedAt);
+    let p=rankInfo(c.progressPoints);
+    let planned=c.hangouts.filter(h=>!h.completedAt);
+    let completed=c.hangouts.filter(h=>h.completedAt).slice().reverse();
 
     return `
       <div class="topline">
@@ -688,15 +849,13 @@
       <div class="panel">
         <h2>${esc(c.name)}</h2>
         <b class="sub">${esc(c.description||'')}</b>
-        <p>${esc(c.paragraph||'No story has been written yet.')}</p>
+        <p class="text-content">${esc(c.paragraph||'No story has been written yet.')}</p>
       </div>
 
       ${rankCard('CONFIDANT RANK',c.progressPoints)}
 
       <div class="actions">
-        <button class="btn tiny secondary" data-downgrade-conf="${c.id}" ${c.progressPoints>0?'':'disabled'}>
-          Downgrade Confidant
-        </button>
+        <button class="btn tiny secondary" data-downgrade-conf="${c.id}" ${c.progressPoints>0?'':'disabled'}>Downgrade Confidant</button>
       </div>
 
       <div class="panel">
@@ -705,47 +864,36 @@
           <button class="btn tiny" data-add-hangout="${c.id}">+ Plan hangout</button>
         </div>
 
-        <p class="note">
-          Create a plan, then record what happened, the Confidant points earned, and any overall XP reward when you complete it.
-        </p>
+        <p class="note">Create a plan, then record what happened and the points and XP earned when you complete it.</p>
 
-        ${
-          c.hangouts.filter(h=>!h.completedAt).map(h=>`
-            <article class="item">
-              <div class="activity-main">
-                <b>${esc(h.plan)}</b>
-              </div>
-              <div class="actions">
-                <button class="btn tiny" data-complete-hangout="${c.id}" data-id="${h.id}">Complete hangout</button>
-                <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit plan</button>
-                <button class="btn tiny danger" data-delete-hangout="${c.id}" data-id="${h.id}">Delete</button>
-              </div>
-            </article>
-          `).join('')||'<p class="empty">No planned hangouts.</p>'
-        }
+        ${planned.map(h=>`
+          <article class="item">
+            <b class="text-content">${esc(h.plan)}</b>
+            <div class="actions">
+              <button class="btn tiny" data-complete-hangout="${c.id}" data-id="${h.id}">Complete hangout</button>
+              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit plan</button>
+              <button class="btn tiny danger" data-delete-hangout="${c.id}" data-id="${h.id}">Delete</button>
+            </div>
+          </article>
+        `).join('')||'<p class="empty">No planned hangouts.</p>'}
 
-        <h3 style="margin-top:18px">
-          Completed hangouts (${completed.length+(c.legacyHangoutsCompleted||0)})
-        </h3>
+        <h3 style="margin-top:18px">Completed hangouts (${completed.length+(c.legacyHangoutsCompleted||0)})</h3>
 
-        ${
-          completed.slice().reverse().map(h=>`
-            <article class="item">
-              <div class="sub small">${esc(new Date(h.completedAt).toLocaleString())}</div>
-              <b>PLAN</b>
-              <p>${esc(h.plan)}</p>
-              <b>WHAT HAPPENED</b>
-              <p>${esc(h.whatHappened||'No notes added.')}</p>
-              <span class="pill">POINTS EARNED: ${h.pointsEarned||0}</span>
-              <span class="pill">XP EARNED: ${h.overallXPEarned||0}</span>
-              <div class="actions">
-                <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">
-                  Edit record
-                </button>
-              </div>
-            </article>
-          `).join('')
-        }
+        ${completed.map(h=>`
+          <article class="item">
+            <div class="sub small">${esc(new Date(h.completedAt).toLocaleString())}</div>
+            <b>PLAN</b>
+            <p class="text-content">${esc(h.plan)}</p>
+            <b>WHAT HAPPENED</b>
+            <p class="text-content">${esc(h.whatHappened||'No notes added.')}</p>
+            <span class="pill">POINTS EARNED: ${h.pointsEarned||0}</span>
+            <span class="pill">XP EARNED: ${h.xpEarned||0}</span>
+            <div class="actions">
+              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit record</button>
+              <button class="btn tiny danger" data-delete-hangout="${c.id}" data-id="${h.id}">Delete</button>
+            </div>
+          </article>
+        `).join('')||'<p class="empty">No completed hangouts yet.</p>'}
       </div>
 
       <div class="panel">
@@ -754,44 +902,27 @@
           <button class="btn tiny" data-add-personal-task="${c.id}">+ Add</button>
         </div>
 
-        ${
-          c.tasks.length
-            ? c.tasks.map(t=>`
-              <article class="item">
-                <div class="row" style="width:100%">
-                  <input
-                    type="checkbox"
-                    data-toggle-personal="${c.id}"
-                    data-id="${t.id}"
-                    ${t.isCompleted?'checked':''}
-                  >
-
-                  <div class="grow">
-                    <span class="${t.isCompleted?'done':''}">${esc(t.title)}</span>
-                    ${t.isCompleted
-                      ? '<div class="small done">Completed · +1 Confidant point · +10 XP</div>'
-                      : ''
-                    }
-                  </div>
-
-                  <button class="btn tiny secondary" data-edit-personal="${c.id}" data-id="${t.id}">
-                    Edit
-                  </button>
-
-                  <button class="btn tiny danger" data-delete-personal="${c.id}" data-id="${t.id}">
-                    Delete
-                  </button>
-                </div>
-              </article>
-            `).join('')
-            : '<p class="empty">No personal tasks yet.</p>'
-        }
+        ${c.tasks.length?c.tasks.map(t=>`
+          <article class="item">
+            <div class="row">
+              <input type="checkbox" data-toggle-personal="${c.id}" data-id="${t.id}" ${t.isCompleted?'checked':''}>
+              <div class="grow">
+                <span class="${t.isCompleted?'done':''} text-content">${esc(t.title)}</span>
+                ${t.isCompleted?'<div class="small done">Completed · +1 Confidant point · +10 XP</div>':''}
+              </div>
+              <button class="btn tiny secondary" data-edit-personal="${c.id}" data-id="${t.id}">Edit</button>
+              <button class="btn tiny danger" data-delete-personal="${c.id}" data-id="${t.id}">×</button>
+            </div>
+          </article>
+        `).join(''):'<p class="empty">No personal tasks yet.</p>'}
       </div>
     `;
   }
 
   function groupProfile(g){
-    let completed=g.hangouts.filter(h=>h.completedAt);
+    let p=rankInfo(g.progressPoints);
+    let planned=g.hangouts.filter(h=>!h.completedAt);
+    let completed=g.hangouts.filter(h=>h.completedAt).slice().reverse();
 
     return `
       <div class="topline">
@@ -802,127 +933,97 @@
       ${rankCard(`${esc(g.name)} · GROUP RANK`,g.progressPoints)}
 
       <div class="actions">
-        <button class="btn tiny secondary" data-downgrade-group="${g.id}" ${g.progressPoints>0?'':'disabled'}>
-          Downgrade Group Rank
-        </button>
+        <button class="btn tiny secondary" data-downgrade-group="${g.id}" ${g.progressPoints>0?'':'disabled'}>Downgrade Group Rank</button>
       </div>
 
       <div class="panel">
         <h3>GROUP MEMBERS (${g.members.length})</h3>
+        ${g.members.map(m=>{
+          let c=state.confidants.find(x=>x.id===m.confidantID);
+          let r=c?rankInfo(c.progressPoints):{rank:'?',earned:0,required:0};
 
-        ${
-          g.members.map(m=>{
-            let c=state.confidants.find(x=>x.id===m.confidantID);
-            let r=c?rankInfo(c.progressPoints):{rank:'?'};
-
-            return `
-              <article class="item">
-                <b>${esc(c?.name||'Unknown Confidant')} · Rank ${r.rank}</b>
-                <p class="note">${esc(m.story||'No group story has been added.')}</p>
-              </article>
-            `;
-          }).join('')
-        }
+          return `
+            <article class="item">
+              <b>${esc(c?.name||'Unknown Confidant')} · Rank ${r.rank}</b>
+              <p class="note">${esc(m.story||'No group story has been added.')}</p>
+            </article>
+          `;
+        }).join('')}
       </div>
 
       <div class="panel">
         <div class="topline">
           <h3>GROUP HANGOUTS</h3>
-          <button class="btn tiny" data-add-group-hangout="${g.id}">
-            + Plan group hangout
-          </button>
+          <button class="btn tiny" data-add-group-hangout="${g.id}">+ Plan group hangout</button>
         </div>
 
-        <p class="note">
-          Each completed hangout can award points to the group, points to every group member, and an overall XP reward.
-        </p>
+        <p class="note">Each completed hangout can award points to the group, points to every group member, and overall XP.</p>
 
-        ${
-          g.hangouts.filter(h=>!h.completedAt).map(h=>`
-            <article class="item">
-              <div class="activity-main">
-                <b>${esc(h.plan)}</b>
-              </div>
-              <div class="actions">
-                <button class="btn tiny" data-complete-group-hangout="${g.id}" data-id="${h.id}">
-                  Complete group hangout
-                </button>
-                <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">
-                  Edit plan
-                </button>
-                <button class="btn tiny danger" data-delete-group-hangout="${g.id}" data-id="${h.id}">
-                  Delete
-                </button>
-              </div>
-            </article>
-          `).join('')||'<p class="empty">No planned group hangouts.</p>'
-        }
+        ${planned.map(h=>`
+          <article class="item">
+            <b class="text-content">${esc(h.plan)}</b>
+            <div class="actions">
+              <button class="btn tiny" data-complete-group-hangout="${g.id}" data-id="${h.id}">Complete group hangout</button>
+              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit plan</button>
+              <button class="btn tiny danger" data-delete-group-hangout="${g.id}" data-id="${h.id}">Delete</button>
+            </div>
+          </article>
+        `).join('')||'<p class="empty">No planned group hangouts.</p>'}
 
         <h3 style="margin-top:18px">Completed group hangouts (${completed.length})</h3>
 
-        ${
-          completed.slice().reverse().map(h=>`
-            <article class="item">
-              <div class="sub small">${esc(new Date(h.completedAt).toLocaleString())}</div>
-              <b>PLAN</b>
-              <p>${esc(h.plan)}</p>
-              <b>WHAT HAPPENED</b>
-              <p>${esc(h.whatHappened||'No notes added.')}</p>
-              <span class="pill">GROUP POINTS: ${h.groupPointsEarned||0}</span>
-              <span class="pill">POINTS FOR EACH MEMBER: ${h.individualPointsEarned||0}</span>
-              <span class="pill">XP EARNED: ${h.overallXPEarned||0}</span>
-              <div class="actions">
-                <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">
-                  Edit record
-                </button>
-              </div>
-            </article>
-          `).join('')
-        }
+        ${completed.map(h=>`
+          <article class="item">
+            <div class="sub small">${esc(new Date(h.completedAt).toLocaleString())}</div>
+            <b>PLAN</b>
+            <p class="text-content">${esc(h.plan)}</p>
+            <b>WHAT HAPPENED</b>
+            <p class="text-content">${esc(h.whatHappened||'No notes added.')}</p>
+            <span class="pill">GROUP POINTS: ${h.groupPointsEarned||0}</span>
+            <span class="pill">POINTS FOR EACH MEMBER: ${h.individualPointsEarned||0}</span>
+            <span class="pill">XP EARNED: ${h.xpEarned||0}</span>
+            <div class="actions">
+              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit record</button>
+              <button class="btn tiny danger" data-delete-group-hangout="${g.id}" data-id="${h.id}">Delete</button>
+            </div>
+          </article>
+        `).join('')||'<p class="empty">No completed group hangouts.</p>'}
       </div>
     `;
   }
 
-  // -----------------------------------------------------
-  // CONFIDANT AND GROUP FORMS
-  // -----------------------------------------------------
-
   function confidantForm(c){
-    modal(
-      `${c?'Edit':'New'} Confidant`,
-      `
-        ${field("Confidant's name",'name',c?.name||'')}
-        ${field('Short description','description',c?.description||'')}
-        ${area('Their story','paragraph',c?.paragraph||'')}
-      `,
-      f=>{
-        let name=f.get('name').trim();
-        if(!name)return;
+    modal(`${c?'Edit':'New'} Confidant`,`
+      ${field("Confidant's name",'name',c?.name||'')}
+      ${field('Short description','description',c?.description||'')}
+      ${area('Their story','paragraph',c?.paragraph||'')}
+    `,f=>{
+      let name=f.get('name').trim();
+      if(!name)return;
 
-        if(c){
-          Object.assign(c,{
-            name,
-            description:f.get('description').trim(),
-            paragraph:f.get('paragraph').trim()
-          });
-        } else {
-          state.confidants.push({
-            id:uid(),
-            name,
-            description:f.get('description').trim(),
-            paragraph:f.get('paragraph').trim(),
-            tasks:[],
-            progressPoints:0,
-            hangouts:[],
-            legacyHangoutsCompleted:0
-          });
-        }
-
-        save();
-        closeModal();
-        render();
+      if(c){
+        Object.assign(c,{
+          name,
+          description:f.get('description').trim(),
+          paragraph:f.get('paragraph').trim()
+        });
+      }else{
+        state.confidants.push({
+          id:uid(),
+          name,
+          description:f.get('description').trim(),
+          paragraph:f.get('paragraph').trim(),
+          tasks:[],
+          progressPoints:0,
+          hangouts:[],
+          legacyHangoutsCompleted:0
+        });
       }
-    );
+
+      save();
+      closeModal();
+      render();
+    });
   }
 
   function groupForm(g){
@@ -931,77 +1032,50 @@
     let body=`
       ${field('Group name','name',g?.name||'')}
       <label>Members and their group stories</label>
+      ${state.confidants.map(c=>{
+        let m=(g?.members||[]).find(x=>x.confidantID===c.id);
 
-      ${
-        state.confidants.map(c=>{
-          let m=(g?.members||[]).find(x=>x.confidantID===c.id);
-
-          return `
-            <div class="panel" style="padding:10px">
-              <div class="membercheck">
-                <input type="checkbox" name="member" value="${c.id}" ${selected.has(c.id)?'checked':''}>
-                <label>${esc(c.name)}</label>
-              </div>
-
-              <label class="small">Story for this member (optional)</label>
-              <textarea name="story_${c.id}" style="min-height:55px">${esc(m?.story||'')}</textarea>
+        return `
+          <div class="panel" style="padding:10px">
+            <div class="membercheck">
+              <input type="checkbox" name="member" value="${c.id}" ${selected.has(c.id)?'checked':''}>
+              <label>${esc(c.name)}</label>
             </div>
-          `;
-        }).join('')
-      }
+            <label class="small">Story for this member (optional)</label>
+            <textarea name="story_${c.id}" style="min-height:55px">${esc(m?.story||'')}</textarea>
+          </div>
+        `;
+      }).join('')}
     `;
 
-    modal(
-      `${g?'Edit':'Create'} Confidant Group`,
-      body,
-      f=>{
-        let name=f.get('name').trim();
-        let ids=f.getAll('member');
+    modal(`${g?'Edit':'Create'} Confidant Group`,body,f=>{
+      let name=f.get('name').trim();
+      let ids=f.getAll('member');
+      if(!name||!ids.length)return;
 
-        if(!name||!ids.length)return;
+      let members=ids.map(id=>({
+        confidantID:id,
+        story:String(f.get('story_'+id)||'').trim()
+      }));
 
-        let members=ids.map(id=>({
-          confidantID:id,
-          story:String(f.get('story_'+id)||'').trim()
-        }));
+      if(g)Object.assign(g,{name,members});
+      else state.groups.push({id:uid(),name,members,progressPoints:0,hangouts:[]});
 
-        if(g){
-          Object.assign(g,{name,members});
-        } else {
-          state.groups.push({
-            id:uid(),
-            name,
-            members,
-            progressPoints:0,
-            hangouts:[]
-          });
-        }
-
-        save();
-        closeModal();
-        render();
-      }
-    );
+      save();
+      closeModal();
+      render();
+    });
   }
 
   function simplePlanForm(title,old,saveFn){
-    modal(
-      title,
-      area('Plan','plan',old?.plan||''),
-      f=>{
-        let plan=f.get('plan').trim();
-        if(!plan)return;
-
-        saveFn(plan);
-        closeModal();
-        render();
-      }
-    );
+    modal(title,area('Plan','plan',old?.plan||''),f=>{
+      let plan=f.get('plan').trim();
+      if(!plan)return;
+      saveFn(plan);
+      closeModal();
+      render();
+    });
   }
-
-  // -----------------------------------------------------
-  // DOWNGRADING PROGRESSION
-  // -----------------------------------------------------
 
   function downgradeForm(title,progressLabel,current,onApply){
     const available=Math.max(0,Math.floor(Number(current)||0));
@@ -1011,47 +1085,33 @@
       return;
     }
 
-    modal(
-      title,
-      `
-        <p class="note">
-          Current ${esc(progressLabel)}: <b>${available}</b>.
-          This change is manual and will not alter your completed activities or hangout records.
-        </p>
+    modal(title,`
+      <p class="note">Current ${esc(progressLabel)}: <b>${available}</b>. This change is manual and will not alter your completed activities or hangout records.</p>
+      ${field(`${progressLabel} to remove`,'amount',1,'number',`min="1" max="${available}" step="1" required`)}
+      <label style="display:flex;align-items:center;gap:9px">
+        <input type="checkbox" name="removeXP" value="yes"> Also remove XP
+      </label>
+      ${field('XP amount to remove','xpAmount',0,'number',`min="0" max="${state.xp}" step="1"`)}
+      <p class="formhint">XP is not automatically tied to Train or Confidant points, so enter the XP amount you want removed. Current XP: ${state.xp}.</p>
+    `,f=>{
+      const amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
 
-        ${field(`${progressLabel} to remove`,'amount',1,'number',`min="1" max="${available}" step="1" required`)}
-
-        <label style="display:flex;align-items:center;gap:9px">
-          <input type="checkbox" name="removeXP" value="yes">
-          Also remove XP
-        </label>
-
-        ${field('XP amount to remove','xpAmount',0,'number',`min="0" max="${state.xp}" step="1"`)}
-
-        <p class="formhint">
-          XP is not automatically tied to Train or Confidant points, so enter the XP amount you want removed. Current XP: ${state.xp}.
-        </p>
-      `,
-      f=>{
-        const amount=clampInt(f.get('amount'),0,available);
-
-        if(amount<=0){
-          alert('Enter an amount greater than zero.');
-          return;
-        }
-
-        const xpToRemove=f.get('removeXP')==='yes'
-          ? clampInt(f.get('xpAmount'),0,state.xp)
-          : 0;
-
-        onApply(amount);
-        state.xp=Math.max(0,state.xp-xpToRemove);
-
-        save();
-        closeModal();
-        render();
+      if(amount<=0){
+        alert('Enter an amount greater than zero.');
+        return;
       }
-    );
+
+      const xpToRemove=f.get('removeXP')==='yes'
+        ?Math.max(0,Math.min(state.xp,Math.floor(Number(f.get('xpAmount')||0))))
+        :0;
+
+      onApply(amount);
+      state.xp=Math.max(0,state.xp-xpToRemove);
+
+      save();
+      closeModal();
+      render();
+    });
   }
 
   function downgradeXPForm(){
@@ -1062,218 +1122,137 @@
       return;
     }
 
-    modal(
-      'Downgrade Overall XP',
-      `
-        <p class="note">Current overall XP: <b>${available}</b>.</p>
-        ${field('XP to remove','amount',1,'number',`min="1" max="${available}" step="1" required`)}
-        <p class="formhint">Removing XP can also lower your Player Level.</p>
-      `,
-      f=>{
-        const amount=clampInt(f.get('amount'),0,available);
+    modal('Downgrade Overall XP',`
+      <p class="note">Current overall XP: <b>${available}</b>.</p>
+      ${field('XP to remove','amount',1,'number',`min="1" max="${available}" step="1" required`)}
+      <p class="formhint">Removing XP can also lower your Player Level.</p>
+    `,f=>{
+      const amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
 
-        if(amount<=0){
-          alert('Enter an amount greater than zero.');
-          return;
-        }
-
-        state.xp=Math.max(0,state.xp-amount);
-
-        save();
-        closeModal();
-        render();
+      if(amount<=0){
+        alert('Enter an amount greater than zero.');
+        return;
       }
-    );
+
+      state.xp=Math.max(0,state.xp-amount);
+      save();
+      closeModal();
+      render();
+    });
   }
 
-  // -----------------------------------------------------
-  // REGULAR HANGOUT COMPLETION AND XP
-  // -----------------------------------------------------
-
+  // Complete a regular Confidant hangout.
   function completeHangoutForm(c,h){
-    const oldXP=Math.max(0,Number(h.overallXPEarned||0));
+    modal('Complete Hangout',`
+      <div class="panel">
+        <b>PLAN</b>
+        <p class="text-content">${esc(h.plan)}</p>
+      </div>
+      ${area('What happened','what',h.whatHappened||'')}
+      ${field('Confidant points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
+      ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
+      <p class="formhint">Choose how many overall XP points this hangout awards. Enter 0 if you do not want to award XP.</p>
+    `,f=>{
+      let points=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
+      let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
 
-    modal(
-      'Complete Hangout',
-      `
-        <div class="panel">
-          <b>PLAN</b>
-          <p>${esc(h.plan)}</p>
-        </div>
-
-        ${area('What happened','what',h.whatHappened||'')}
-
-        ${field(
-          'Confidant points earned',
-          'points',
-          h.pointsEarned||0,
-          'number',
-          'min="0" max="500" step="1"'
-        )}
-
-        ${field(
-          'Overall XP reward',
-          'overallXP',
-          oldXP,
-          'number',
-          'min="0" max="1000" step="1"'
-        )}
-
-        <p class="formhint">
-          Choose how much overall XP this hangout awards. Enter 0 if you do not want to award XP.
-        </p>
-      `,
-      f=>{
-        let points=clampInt(f.get('points'),0,500);
-        let newXP=clampInt(f.get('overallXP'),0,1000);
-
-        if(!h.completedAt){
-          c.progressPoints+=points;
-          state.xp+=newXP;
-        } else {
-          c.progressPoints=Math.max(
-            0,
-            c.progressPoints-(h.pointsEarned||0)+points
-          );
-
-          state.xp=Math.max(0,state.xp-oldXP+newXP);
-        }
-
-        Object.assign(h,{
-          whatHappened:f.get('what').trim(),
-          pointsEarned:points,
-          overallXPEarned:newXP,
-          completedAt:h.completedAt||new Date().toISOString()
-        });
-
-        save();
-        closeModal();
-        render();
+      if(!h.completedAt){
+        c.progressPoints+=points;
+        state.xp+=xp;
+      }else{
+        c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+points);
+        state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
       }
-    );
+
+      Object.assign(h,{
+        whatHappened:f.get('what').trim(),
+        pointsEarned:points,
+        xpEarned:xp,
+        completedAt:h.completedAt||new Date().toISOString()
+      });
+
+      save();
+      closeModal();
+      render();
+    });
   }
 
-  // -----------------------------------------------------
-  // GROUP HANGOUT COMPLETION AND XP
-  // -----------------------------------------------------
-
+  // Complete a group hangout.
   function completeGroupHangoutForm(g,h){
-    let memberNames=g.members
-      .map(m=>state.confidants.find(c=>c.id===m.confidantID)?.name||'Unknown')
-      .join(', ');
+    let memberNames=g.members.map(m=>
+      state.confidants.find(c=>c.id===m.confidantID)?.name||'Unknown'
+    ).join(', ');
 
-    const oldXP=Math.max(0,Number(h.overallXPEarned||0));
+    modal('Complete Group Hangout',`
+      <div class="panel">
+        <b>PLAN</b>
+        <p class="text-content">${esc(h.plan)}</p>
+        <div class="note">Members: ${esc(memberNames)}</div>
+      </div>
 
-    modal(
-      'Complete Group Hangout',
-      `
-        <div class="panel">
-          <b>PLAN</b>
-          <p>${esc(h.plan)}</p>
-          <div class="note">Members: ${esc(memberNames)}</div>
-        </div>
+      ${area('What happened','what',h.whatHappened||'')}
 
-        ${area('What happened','what',h.whatHappened||'')}
+      <div class="fieldrow">
+        ${field('Points for the group','groupPoints',h.groupPointsEarned||0,'number','min="0" max="500" step="1"')}
+        ${field('Points for each member','individualPoints',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
+      </div>
 
-        <div class="fieldrow">
-          ${field('Points for the group','groupPoints',h.groupPointsEarned||0,'number','min="0" max="500" step="1"')}
-          ${field('Points for each member','individualPoints',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
-        </div>
+      ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
 
-        ${field(
-          'Overall XP reward',
-          'overallXP',
-          oldXP,
-          'number',
-          'min="0" max="1000" step="1"'
-        )}
+      <p class="note">Group points advance the group's independent rank. Individual points are awarded to every current group member. Overall XP is awarded once for the group hangout.</p>
+      <p class="formhint">Enter 0 if you do not want to award overall XP.</p>
+    `,f=>{
+      let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('groupPoints')||0))));
+      let ip=Math.max(0,Math.min(500,Math.floor(Number(f.get('individualPoints')||0))));
+      let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
 
-        <p class="note">
-          Group points advance the group's independent rank. Individual points are awarded to every current group member.
-        </p>
+      if(!h.completedAt){
+        g.progressPoints+=gp;
 
-        <p class="formhint">
-          Choose how much overall XP this group hangout awards. Enter 0 if you do not want to award XP.
-        </p>
-      `,
-      f=>{
-        let gp=clampInt(f.get('groupPoints'),0,500);
-        let ip=clampInt(f.get('individualPoints'),0,500);
-        let newXP=clampInt(f.get('overallXP'),0,1000);
-
-        if(!h.completedAt){
-          g.progressPoints+=gp;
-
-          g.members.forEach(m=>{
-            let c=state.confidants.find(x=>x.id===m.confidantID);
-            if(c)c.progressPoints+=ip;
-          });
-
-          state.xp+=newXP;
-        } else {
-          g.progressPoints=Math.max(
-            0,
-            g.progressPoints-(h.groupPointsEarned||0)+gp
-          );
-
-          g.members.forEach(m=>{
-            let c=state.confidants.find(x=>x.id===m.confidantID);
-
-            if(c){
-              c.progressPoints=Math.max(
-                0,
-                c.progressPoints-(h.individualPointsEarned||0)+ip
-              );
-            }
-          });
-
-          state.xp=Math.max(0,state.xp-oldXP+newXP);
-        }
-
-        Object.assign(h,{
-          whatHappened:f.get('what').trim(),
-          groupPointsEarned:gp,
-          individualPointsEarned:ip,
-          overallXPEarned:newXP,
-          completedAt:h.completedAt||new Date().toISOString()
+        g.members.forEach(m=>{
+          let c=state.confidants.find(x=>x.id===m.confidantID);
+          if(c)c.progressPoints+=ip;
         });
 
-        save();
-        closeModal();
-        render();
-      }
-    );
-  }
+        state.xp+=xp;
+      }else{
+        g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);
 
-  // -----------------------------------------------------
-  // SETTINGS AND BACKUP
-  // -----------------------------------------------------
+        g.members.forEach(m=>{
+          let c=state.confidants.find(x=>x.id===m.confidantID);
+          if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);
+        });
+
+        state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
+      }
+
+      Object.assign(h,{
+        whatHappened:f.get('what').trim(),
+        groupPointsEarned:gp,
+        individualPointsEarned:ip,
+        xpEarned:xp,
+        completedAt:h.completedAt||new Date().toISOString()
+      });
+
+      save();
+      closeModal();
+      render();
+    });
+  }
 
   function settingsPage(){
     return `
       <div class="panel">
         <h2>Appearance</h2>
-        <p class="note">
-          Choose the main accent color for Phantom Life. Your choice is saved on this device and will remain after you close the app.
-        </p>
-
+        <p class="note">Choose the main accent color for Phantom Life. Your choice is saved on this device and will remain after you close the app.</p>
         <div class="swatches">
-          ${
-            Object.entries(THEMES).map(([key,t])=>`
-              <button
-                type="button"
-                class="swatch ${state.theme===key?'active':''}"
-                data-theme="${key}"
-              >
-                <i style="background:${t.dark}"></i>
-                <span>${t.name}</span>
-                ${state.theme===key
-                  ? '<span class="grow" style="text-align:right">✓</span>'
-                  : ''
-                }
-              </button>
-            `).join('')
-          }
+          ${Object.entries(THEMES).map(([key,t])=>`
+            <button type="button" class="swatch ${state.theme===key?'active':''}" data-theme="${key}">
+              <i style="background:${t.dark}"></i>
+              <span>${t.name}</span>
+              ${state.theme===key?'<span class="grow" style="text-align:right">✓</span>':''}
+            </button>
+          `).join('')}
         </div>
       </div>
     `;
@@ -1281,7 +1260,6 @@
 
   function applyTheme(){
     const t=THEMES[state.theme]||THEMES.purple;
-
     document.documentElement.style.setProperty('--purple',t.light);
     document.documentElement.style.setProperty('--purple2',t.dark);
   }
@@ -1290,28 +1268,14 @@
     return `
       <div class="panel">
         <h2>Encrypted Backup</h2>
-
-        <p class="note">
-          Export an encrypted copy of your Phantom Life data to move it to another device. The password is required to restore it. Your data remains stored locally on this device unless you export it.
-        </p>
-
-        <button class="btn" id="export-backup">
-          Export encrypted backup
-        </button>
-
+        <p class="note">Export an encrypted copy of your Phantom Life data to move it to another device. The password is required to restore it. Your data remains stored locally on this device unless you export it.</p>
+        <button class="btn" id="export-backup">Export encrypted backup</button>
         <label>Restore from encrypted backup file</label>
         <input type="file" id="restore-file" accept="application/json,.json">
-
-        <p class="note">
-          Keep the backup file and password somewhere safe. Clearing website data can erase local progress.
-        </p>
+        <p class="note">Keep the backup file and password somewhere safe. Clearing website data can erase local progress.</p>
       </div>
     `;
   }
-
-  // -----------------------------------------------------
-  // RENDER
-  // -----------------------------------------------------
 
   function render(){
     tabs.innerHTML=[
@@ -1323,55 +1287,42 @@
       ['settings','Settings'],
       ['backup','Backup']
     ].map(([k,v])=>`
-      <button data-tab="${k}" class="${tab===k?'active':''}">
-        ${v}
-      </button>
+      <button data-tab="${k}" class="${tab===k?'active':''}">${v}</button>
     `).join('');
 
     if(activeConfidant){
       let c=state.confidants.find(x=>x.id===activeConfidant);
-
-      if(!c){
-        activeConfidant=null;
-      } else {
+      if(!c)activeConfidant=null;
+      else{
         view.innerHTML=confProfile(c);
-        resizeTextareas(view);
         return;
       }
     }
 
     if(activeGroup){
       let g=state.groups.find(x=>x.id===activeGroup);
-
-      if(!g){
-        activeGroup=null;
-      } else {
+      if(!g)activeGroup=null;
+      else{
         view.innerHTML=groupProfile(g);
-        resizeTextareas(view);
         return;
       }
     }
 
     view.innerHTML=
-      tab==='home' ? homePage()
-      : tab==='tasks' ? activityPage('Task')
-      : tab==='missions' ? activityPage('Mission')
-      : tab==='stats' ? statsPage()
-      : tab==='confidants' ? confPage()
-      : tab==='settings' ? settingsPage()
-      : backupPage();
-
-    resizeTextareas(view);
+      tab==='home'?homePage():
+      tab==='tasks'?activityPage('Task'):
+      tab==='missions'?activityPage('Mission'):
+      tab==='stats'?statsPage():
+      tab==='confidants'?confPage():
+      tab==='settings'?settingsPage():
+      backupPage();
   }
 
   function byId(list,id){
     return list.find(x=>x.id===id);
   }
 
-  // -----------------------------------------------------
-  // BUTTON ACTIONS
-  // -----------------------------------------------------
-
+  // Main button actions.
   document.addEventListener('click',e=>{
     let b=e.target.closest('button');
     if(!b)return;
@@ -1392,10 +1343,7 @@
       return;
     }
 
-    if(b.dataset.addActivity){
-      activityForm(b.dataset.addActivity);
-      return;
-    }
+    if(b.dataset.addActivity){activityForm(b.dataset.addActivity);return;}
 
     if(b.dataset.editActivity){
       let list=b.dataset.editActivity==='Task'?state.tasks:state.missions;
@@ -1422,16 +1370,10 @@
       let name=b.dataset.downgradeStat;
       let x=state.stats[name]||{level:1,train:0};
 
-      downgradeForm(
-        `Downgrade ${name}`,
-        `${name} Train`,
-        x.train||0,
-        amount=>{
-          x.train=Math.max(0,Number(x.train||0)-amount);
-          state.stats[name]=x;
-        }
-      );
-
+      downgradeForm(`Downgrade ${name}`,`${name} Train`,x.train||0,amount=>{
+        x.train=Math.max(0,Number(x.train||0)-amount);
+        state.stats[name]=x;
+      });
       return;
     }
 
@@ -1439,16 +1381,10 @@
       let c=byId(state.confidants,b.dataset.downgradeConf);
 
       if(c){
-        downgradeForm(
-          `Downgrade ${c.name}`,
-          `${c.name} Confidant points`,
-          c.progressPoints,
-          amount=>{
-            c.progressPoints=Math.max(0,Number(c.progressPoints||0)-amount);
-          }
-        );
+        downgradeForm(`Downgrade ${c.name}`,`${c.name} Confidant points`,c.progressPoints,amount=>{
+          c.progressPoints=Math.max(0,Number(c.progressPoints||0)-amount);
+        });
       }
-
       return;
     }
 
@@ -1456,16 +1392,10 @@
       let g=byId(state.groups,b.dataset.downgradeGroup);
 
       if(g){
-        downgradeForm(
-          `Downgrade ${g.name}`,
-          `${g.name} group points`,
-          g.progressPoints,
-          amount=>{
-            g.progressPoints=Math.max(0,Number(g.progressPoints||0)-amount);
-          }
-        );
+        downgradeForm(`Downgrade ${g.name}`,`${g.name} group points`,g.progressPoints,amount=>{
+          g.progressPoints=Math.max(0,Number(g.progressPoints||0)-amount);
+        });
       }
-
       return;
     }
 
@@ -1482,15 +1412,12 @@
     if(b.dataset.deleteConf){
       if(confirm('Delete this Confidant? Groups will no longer include this member.')){
         state.confidants=state.confidants.filter(c=>c.id!==b.dataset.deleteConf);
-
         state.groups.forEach(g=>{
           g.members=g.members.filter(m=>m.confidantID!==b.dataset.deleteConf);
         });
-
         save();
         render();
       }
-
       return;
     }
 
@@ -1522,7 +1449,6 @@
         save();
         render();
       }
-
       return;
     }
 
@@ -1538,8 +1464,6 @@
       return;
     }
 
-    // Regular hangouts
-
     if(b.dataset.addHangout){
       let c=byId(state.confidants,b.dataset.addHangout);
 
@@ -1549,14 +1473,12 @@
           plan,
           whatHappened:'',
           pointsEarned:0,
-          overallXPEarned:0,
+          xpEarned:0,
           createdAt:new Date().toISOString(),
           completedAt:null
         });
-
         save();
       });
-
       return;
     }
 
@@ -1565,52 +1487,46 @@
       let h=byId(c.hangouts,b.dataset.id);
 
       if(h.completedAt){
-        modal(
-          'Edit Completed Hangout',
-          `
-            ${field('Plan','plan',h.plan)}
-            ${area('What happened','what',h.whatHappened||'')}
-            ${field('Points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
-            ${field('Overall XP earned','overallXP',h.overallXPEarned||0,'number','min="0" max="1000" step="1"')}
-          `,
-          f=>{
-            let pts=clampInt(f.get('points'),0,500);
-            let newXP=clampInt(f.get('overallXP'),0,1000);
-            let oldXP=Math.max(0,Number(h.overallXPEarned||0));
+        modal('Edit Completed Hangout',`
+          ${field('Plan','plan',h.plan)}
+          ${area('What happened','what',h.whatHappened)}
+          ${field('Points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
+          ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
+          <p class="formhint">Changing the XP reward will automatically adjust your total XP by the difference.</p>
+        `,f=>{
+          let pts=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
+          let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
 
-            c.progressPoints=Math.max(
-              0,
-              c.progressPoints-(h.pointsEarned||0)+pts
-            );
+          c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+pts);
+          state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
 
-            state.xp=Math.max(0,state.xp-oldXP+newXP);
+          Object.assign(h,{
+            plan:f.get('plan').trim(),
+            whatHappened:f.get('what').trim(),
+            pointsEarned:pts,
+            xpEarned:xp
+          });
 
-            Object.assign(h,{
-              plan:f.get('plan').trim(),
-              whatHappened:f.get('what').trim(),
-              pointsEarned:pts,
-              overallXPEarned:newXP
-            });
-
-            save();
-            closeModal();
-            render();
-          }
-        );
-      } else {
-        simplePlanForm('Edit Hangout Plan',h,plan=>{
+          save();
+          closeModal();
+          render();
+        });
+      }else{
+        modal('Edit Hangout Plan',area('Plan','plan',h.plan),f=>{
+          let plan=f.get('plan').trim();
+          if(!plan)return;
           h.plan=plan;
           save();
+          closeModal();
+          render();
         });
       }
-
       return;
     }
 
     if(b.dataset.completeHangout){
       let c=byId(state.confidants,b.dataset.completeHangout);
       let h=byId(c.hangouts,b.dataset.id);
-
       completeHangoutForm(c,h);
       return;
     }
@@ -1622,50 +1538,29 @@
         let h=byId(c.hangouts,b.dataset.id);
 
         if(h?.completedAt){
-          c.progressPoints=Math.max(
-            0,
-            c.progressPoints-(h.pointsEarned||0)
-          );
-
-          state.xp=Math.max(
-            0,
-            state.xp-(h.overallXPEarned||0)
-          );
+          c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0));
+          state.xp=Math.max(0,state.xp-(h.xpEarned||0));
         }
 
         c.hangouts=c.hangouts.filter(x=>x.id!==b.dataset.id);
-
         save();
         render();
       }
-
       return;
     }
-
-    // Personal Confidant tasks
 
     if(b.dataset.addPersonalTask){
       let c=byId(state.confidants,b.dataset.addPersonalTask);
 
-      modal(
-        'New Personal Task',
-        field('Task name','title'),
-        f=>{
-          let title=f.get('title').trim();
-          if(!title)return;
+      modal('New Personal Task',field('Task name','title'),f=>{
+        let title=f.get('title').trim();
+        if(!title)return;
 
-          c.tasks.push({
-            id:uid(),
-            title,
-            isCompleted:false
-          });
-
-          save();
-          closeModal();
-          render();
-        }
-      );
-
+        c.tasks.push({id:uid(),title,isCompleted:false});
+        save();
+        closeModal();
+        render();
+      });
       return;
     }
 
@@ -1673,20 +1568,12 @@
       let c=byId(state.confidants,b.dataset.editPersonal);
       let t=byId(c.tasks,b.dataset.id);
 
-      modal(
-        'Edit Personal Task',
-        field('Task name','title',t.title),
-        f=>{
-          if(f.get('title').trim()){
-            t.title=f.get('title').trim();
-          }
-
-          save();
-          closeModal();
-          render();
-        }
-      );
-
+      modal('Edit Personal Task',field('Task name','title',t.title),f=>{
+        if(f.get('title').trim())t.title=f.get('title').trim();
+        save();
+        closeModal();
+        render();
+      });
       return;
     }
 
@@ -1701,15 +1588,11 @@
         }
 
         c.tasks=c.tasks.filter(x=>x.id!==b.dataset.id);
-
         save();
         render();
       }
-
       return;
     }
-
-    // Group hangouts
 
     if(b.dataset.addGroupHangout){
       let g=byId(state.groups,b.dataset.addGroupHangout);
@@ -1721,14 +1604,12 @@
           whatHappened:'',
           groupPointsEarned:0,
           individualPointsEarned:0,
-          overallXPEarned:0,
+          xpEarned:0,
           createdAt:new Date().toISOString(),
           completedAt:null
         });
-
         save();
       });
-
       return;
     }
 
@@ -1737,70 +1618,57 @@
       let h=byId(g.hangouts,b.dataset.id);
 
       if(h.completedAt){
-        modal(
-          'Edit Completed Group Hangout',
-          `
-            ${field('Plan','plan',h.plan)}
-            ${area('What happened','what',h.whatHappened||'')}
+        modal('Edit Completed Group Hangout',`
+          ${field('Plan','plan',h.plan)}
+          ${area('What happened','what',h.whatHappened)}
+          <div class="fieldrow">
+            ${field('Group points','gp',h.groupPointsEarned||0,'number','min="0" max="500" step="1"')}
+            ${field('Points for each member','ip',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
+          </div>
+          ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
+          <p class="formhint">Changing the XP reward will automatically adjust your total XP by the difference.</p>
+        `,f=>{
+          let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('gp')||0))));
+          let ip=Math.max(0,Math.min(500,Math.floor(Number(f.get('ip')||0))));
+          let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
 
-            <div class="fieldrow">
-              ${field('Group points','gp',h.groupPointsEarned||0,'number','min="0" max="500" step="1"')}
-              ${field('Points for each member','ip',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
-            </div>
+          g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);
 
-            ${field('Overall XP earned','overallXP',h.overallXPEarned||0,'number','min="0" max="1000" step="1"')}
-          `,
-          f=>{
-            let gp=clampInt(f.get('gp'),0,500);
-            let ip=clampInt(f.get('ip'),0,500);
-            let newXP=clampInt(f.get('overallXP'),0,1000);
-            let oldXP=Math.max(0,Number(h.overallXPEarned||0));
+          g.members.forEach(m=>{
+            let c=byId(state.confidants,m.confidantID);
+            if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);
+          });
 
-            g.progressPoints=Math.max(
-              0,
-              g.progressPoints-(h.groupPointsEarned||0)+gp
-            );
+          state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
 
-            g.members.forEach(m=>{
-              let c=byId(state.confidants,m.confidantID);
+          Object.assign(h,{
+            plan:f.get('plan').trim(),
+            whatHappened:f.get('what').trim(),
+            groupPointsEarned:gp,
+            individualPointsEarned:ip,
+            xpEarned:xp
+          });
 
-              if(c){
-                c.progressPoints=Math.max(
-                  0,
-                  c.progressPoints-(h.individualPointsEarned||0)+ip
-                );
-              }
-            });
-
-            state.xp=Math.max(0,state.xp-oldXP+newXP);
-
-            Object.assign(h,{
-              plan:f.get('plan').trim(),
-              whatHappened:f.get('what').trim(),
-              groupPointsEarned:gp,
-              individualPointsEarned:ip,
-              overallXPEarned:newXP
-            });
-
-            save();
-            closeModal();
-            render();
-          }
-        );
-      } else {
-        simplePlanForm('Edit Group Hangout Plan',h,plan=>{
+          save();
+          closeModal();
+          render();
+        });
+      }else{
+        modal('Edit Group Hangout Plan',area('Plan','plan',h.plan),f=>{
+          let plan=f.get('plan').trim();
+          if(!plan)return;
           h.plan=plan;
           save();
+          closeModal();
+          render();
         });
       }
-
       return;
     }
 
     if(b.dataset.completeGroupHangout){
       let g=byId(state.groups,b.dataset.completeGroupHangout);
       let h=byId(g.hangouts,b.dataset.id);
-
       completeGroupHangoutForm(g,h);
       return;
     }
@@ -1811,41 +1679,23 @@
 
       if(confirm('Delete this group hangout?')){
         if(h?.completedAt){
-          g.progressPoints=Math.max(
-            0,
-            g.progressPoints-(h.groupPointsEarned||0)
-          );
+          g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0));
 
           g.members.forEach(m=>{
             let c=byId(state.confidants,m.confidantID);
-
-            if(c){
-              c.progressPoints=Math.max(
-                0,
-                c.progressPoints-(h.individualPointsEarned||0)
-              );
-            }
+            if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0));
           });
 
-          state.xp=Math.max(
-            0,
-            state.xp-(h.overallXPEarned||0)
-          );
+          state.xp=Math.max(0,state.xp-(h.xpEarned||0));
         }
 
         g.hangouts=g.hangouts.filter(x=>x.id!==b.dataset.id);
-
         save();
         render();
       }
-
       return;
     }
   });
-
-  // -----------------------------------------------------
-  // CHANGE EVENTS
-  // -----------------------------------------------------
 
   document.addEventListener('change',e=>{
     let x=e.target;
@@ -1858,7 +1708,7 @@
         t.isCompleted=true;
         c.progressPoints+=1;
         state.xp+=10;
-      } else if(t&&t.isCompleted&&!x.checked){
+      }else if(t&&t.isCompleted&&!x.checked){
         t.isCompleted=false;
         c.progressPoints=Math.max(0,c.progressPoints-1);
         state.xp=Math.max(0,state.xp-10);
@@ -1873,18 +1723,6 @@
     }
   });
 
-  // Expand text areas as the user types.
-  document.addEventListener('input',e=>{
-    if(e.target.matches('textarea')){
-      e.target.style.height='auto';
-      e.target.style.height=Math.max(e.target.scrollHeight,100)+'px';
-    }
-  });
-
-  // -----------------------------------------------------
-  // ENCRYPTED BACKUP
-  // -----------------------------------------------------
-
   async function exportBackup(){
     let password=prompt('Choose a password for this encrypted backup (at least 8 characters):');
 
@@ -1893,26 +1731,17 @@
       return;
     }
 
-    try {
+    try{
       let enc=new TextEncoder();
       let salt=crypto.getRandomValues(new Uint8Array(16));
       let iv=crypto.getRandomValues(new Uint8Array(12));
 
       let keyMaterial=await crypto.subtle.importKey(
-        'raw',
-        enc.encode(password),
-        'PBKDF2',
-        false,
-        ['deriveKey']
+        'raw',enc.encode(password),'PBKDF2',false,['deriveKey']
       );
 
       let key=await crypto.subtle.deriveKey(
-        {
-          name:'PBKDF2',
-          salt,
-          iterations:250000,
-          hash:'SHA-256'
-        },
+        {name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},
         keyMaterial,
         {name:'AES-GCM',length:256},
         false,
@@ -1934,11 +1763,7 @@
         data:toB64(new Uint8Array(cipher))
       };
 
-      let blob=new Blob(
-        [JSON.stringify(payload)],
-        {type:'application/json'}
-      );
-
+      let blob=new Blob([JSON.stringify(payload)],{type:'application/json'});
       let url=URL.createObjectURL(blob);
       let a=document.createElement('a');
 
@@ -1947,7 +1772,7 @@
       a.click();
 
       URL.revokeObjectURL(url);
-    } catch(e){
+    }catch(e){
       alert('Backup export failed: '+e.message);
     }
   }
@@ -1956,7 +1781,7 @@
     let password=prompt('Enter the password used for this backup:');
     if(!password)return;
 
-    try {
+    try{
       let p=JSON.parse(await file.text());
 
       if(p.format!=='phantom-life-encrypted-v1'){
@@ -1967,20 +1792,11 @@
       let enc=new TextEncoder();
 
       let km=await crypto.subtle.importKey(
-        'raw',
-        enc.encode(password),
-        'PBKDF2',
-        false,
-        ['deriveKey']
+        'raw',enc.encode(password),'PBKDF2',false,['deriveKey']
       );
 
       let key=await crypto.subtle.deriveKey(
-        {
-          name:'PBKDF2',
-          salt:fromB64(p.salt),
-          iterations:250000,
-          hash:'SHA-256'
-        },
+        {name:'PBKDF2',salt:fromB64(p.salt),iterations:250000,hash:'SHA-256'},
         km,
         {name:'AES-GCM',length:256},
         false,
@@ -1995,45 +1811,53 @@
 
       let restored=JSON.parse(new TextDecoder().decode(plain));
 
-      if(
-        !restored||
-        !Array.isArray(restored.confidants)||
-        !Array.isArray(restored.groups)
-      ){
+      if(!restored||!Array.isArray(restored.confidants)||!Array.isArray(restored.groups)){
         throw Error('Backup data is incomplete.');
       }
 
       state={...fresh(),...restored};
 
-      save();
+      state.tasks=Array.isArray(state.tasks)?state.tasks:[];
+      state.missions=Array.isArray(state.missions)?state.missions:[];
 
+      state.confidants=Array.isArray(state.confidants)?state.confidants:[];
+      state.groups=Array.isArray(state.groups)?state.groups:[];
+
+      state.confidants.forEach(c=>{
+        c.hangouts=Array.isArray(c.hangouts)?c.hangouts:[];
+        c.hangouts.forEach(h=>h.xpEarned=Math.max(0,Number(h.xpEarned||0)));
+      });
+
+      state.groups.forEach(g=>{
+        g.hangouts=Array.isArray(g.hangouts)?g.hangouts:[];
+        g.hangouts.forEach(h=>h.xpEarned=Math.max(0,Number(h.xpEarned||0)));
+      });
+
+      state.xp=Math.max(0,Number(state.xp||0));
+      state.theme=THEMES[state.theme]?state.theme:'purple';
+
+      save();
       activeConfidant=null;
       activeGroup=null;
       tab='home';
 
       alert('Backup restored.');
       render();
-    } catch(e){
+    }catch(e){
       alert('Could not restore backup. Check the password and file.');
     }
   }
 
   document.addEventListener('click',e=>{
-    if(e.target.id==='export-backup'){
-      exportBackup();
-    }
+    if(e.target.id==='export-backup')exportBackup();
   });
-
-  // -----------------------------------------------------
-  // START APP
-  // -----------------------------------------------------
 
   applyTheme();
   render();
 
   if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-    navigator.serviceWorker
-      .register('./sw.js')
-      .catch(err=>console.warn('Service worker registration failed',err));
+    navigator.serviceWorker.register('./sw.js').catch(err=>
+      console.warn('Service worker registration failed',err)
+    );
   }
 })();
