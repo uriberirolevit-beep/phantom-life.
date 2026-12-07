@@ -160,8 +160,171 @@
   function applyTheme(){const t=THEMES[state.theme]||THEMES.purple;document.documentElement.style.setProperty('--purple',t.light);document.documentElement.style.setProperty('--purple2',t.dark);}
   function backupPage(){return `<div class="panel"><h2>Encrypted Backup</h2><p class="note">Export an encrypted copy of your Phantom Life data to move it to another device. The password is required to restore it. Your data remains stored locally on this device unless you export it.</p><button class="btn" id="export-backup">Export encrypted backup</button><label>Restore from encrypted backup file</label><input type="file" id="restore-file" accept="application/json,.json"><p class="note">Keep the backup file and password somewhere safe. Clearing website data can erase local progress.</p></div>`;}
   function render(){tabs.innerHTML=[['home','Home'],['tasks','Tasks'],['missions','Missions'],['stats','Stats'],['confidants','Confidants'],['settings','Settings'],['backup','Backup']].map(([k,v])=>`<button data-tab="${k}" class="${tab===k?'active':''}">${v}</button>`).join('');if(activeConfidant){let c=state.confidants.find(x=>x.id===activeConfidant);if(!c)activeConfidant=null;else{view.innerHTML=confProfile(c);return;}}if(activeGroup){let g=state.groups.find(x=>x.id===activeGroup);if(!g)activeGroup=null;else{view.innerHTML=groupProfile(g);return;}}view.innerHTML=tab==='home'?homePage():tab==='tasks'?activityPage('Task'):tab==='missions'?activityPage('Mission'):tab==='stats'?statsPage():tab==='confidants'?confPage():tab==='settings'?settingsPage():backupPage();}
-  function byId(list,id){return list.find(x=>x.id===id);}
-    document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.theme&&THEMES[b.dataset.theme]){state.theme=b.dataset.theme;save();applyTheme();render();return;}if(b.dataset.tab){tab=b.dataset.tab;activeConfidant=null;activeGroup=null;render();return;}if(b.dataset.addActivity){activityForm(b.dataset.addActivity);return;}if(b.dataset.editActivity){let list=b.dataset.editActivity==='Task'?state.tasks:state.missions;activityForm(b.dataset.editActivity,byId(list,b.dataset.id));return;}if(b.dataset.deleteActivity){deleteActivity(b.dataset.deleteActivity,b.dataset.id);return;}if(b.dataset.completeActivity){completeActivity(b.dataset.completeActivity,b.dataset.id);return;}if(b.dataset.downgradeStat){let name=b.dataset.downgradeStat,x=state.stats[name]||{level:1,train:0};downgradeForm(`Downgrade ${name}`,`${name} Train`,x.train||0,amount=>{x.train=Math.max(0,Number(x.train||0)-amount);state.stats[name]=x;});return;}if(b.dataset.downgradeConf){let c=byId(state.confidants,b.dataset.downgradeConf);if(c)downgradeForm(`Downgrade ${c.name}`,`${c.name} Confidant points`,c.progressPoints,amount=>{c.progressPoints=Math.max(0,Number(c.progressPoints||0)-amount);});return;}if(b.dataset.downgradeGroup){let g=byId(state.groups,b.dataset.downgradeGroup);if(g)downgradeForm(`Downgrade ${g.name}`,`${g.name} group points`,g.progressPoints,amount=>{g.progressPoints=Math.max(0,Number(g.progressPoints||0)-amount);});return;}if(b.hasAttribute('data-add-confidant')){confidantForm(null);return;}if(b.dataset.editConf){confidantForm(byId(state.confidants,b.dataset.editConf));return;}if(b.dataset.deleteConf){if(confirm('Delete this Confidant? Groups will no longer include this member.')){state.confidants=state.confidants.filter(c=>c.id!==b.dataset.deleteConf);state.groups.forEach(g=>g.members=g.members.filter(m=>m.confidantID!==b.dataset.deleteConf));save();render();}return;}if(b.dataset.openConf){activeConfidant=b.dataset.openConf;render();return;}if(b.hasAttribute('data-back-conf')){activeConfidant=null;render();return;}if(b.hasAttribute('data-add-group')){groupForm(null);return;}if(b.dataset.editGroup){groupForm(byId(state.groups,b.dataset.editGroup));return;}if(b.dataset.deleteGroup){if(confirm('Delete this group?')){state.groups=state.groups.filter(g=>g.id!==b.dataset.deleteGroup);save();render();}return;}if(b.dataset.openGroup){activeGroup=b.dataset.openGroup;render();return;}if(b.hasAttribute('data-back-group')){activeGroup=null;render();return;}if(b.dataset.addHangout){let c=byId(state.confidants,b.dataset.addHangout);simplePlanForm('Plan Hangout',null,plan=>{c.hangouts.push({id:uid(),plan,whatHappened:'',pointsEarned:0,createdAt:new Date().toISOString(),completedAt:null});save();});return;}if(b.dataset.editHangout){let c=byId(state.confidants,b.dataset.editHangout),h=byId(c.hangouts,b.dataset.id);if(h.completedAt){modal('Edit Completed Hangout',`${field('Plan','plan',h.plan)}${area('What happened','what',h.whatHappened)}${field('Points earned','points',h.pointsEarned,'number','min="0" max="500"')}`,f=>{let pts=Math.max(0,Number(f.get('points')||0));c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+pts);Object.assign(h,{plan:f.get('plan').trim(),whatHappened:f.get('what').trim(),pointsEarned:pts});save();closeModal();render();});}else simplePlanForm('Edit Hangout Plan',h,plan=>{h.plan=plan;save();});return;}if(b.dataset.completeHangout){let c=byId(state.confidants,b.dataset.completeHangout),h=byId(c.hangouts,b.dataset.id);completeHangoutForm(c,h);return;}if(b.dataset.deleteHangout){let c=byId(state.confidants,b.dataset.deleteHangout);if(confirm('Delete this hangout?')){let h=byId(c.hangouts,b.dataset.id);if(h?.completedAt)c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0));c.hangouts=c.hangouts.filter(x=>x.id!==b.dataset.id);save();render();}return;}if(b.dataset.addPersonalTask){let c=byId(state.confidants,b.dataset.addPersonalTask);modal('New Personal Task',field('Task name','title'),f=>{let title=f.get('title').trim();if(!title)return;c.tasks.push({id:uid(),title,isCompleted:false});save();closeModal();render();});return;}if(b.dataset.editPersonal){let c=byId(state.confidants,b.dataset.editPersonal),t=byId(c.tasks,b.dataset.id);modal('Edit Personal Task',field('Task name','title',t.title),f=>{if(f.get('title').trim())t.title=f.get('title').trim();save();closeModal();render();});return;}if(b.dataset.deletePersonal){let c=byId(state.confidants,b.dataset.deletePersonal),t=byId(c.tasks,b.dataset.id);if(confirm('Delete this personal task?')){if(t.isCompleted){c.progressPoints=Math.max(0,c.progressPoints-1);state.xp=Math.max(0,state.xp-10);}c.tasks=c.tasks.filter(x=>x.id!==b.dataset.id);save();render();}return;}if(b.dataset.addGroupHangout){let g=byId(state.groups,b.dataset.addGroupHangout);simplePlanForm('Plan Group Hangout',null,plan=>{g.hangouts.push({id:uid(),plan,whatHappened:'',groupPointsEarned:0,individualPointsEarned:0,createdAt:new Date().toISOString(),completedAt:null});save();});return;}if(b.dataset.editGroupHangout){let g=byId(state.groups,b.dataset.editGroupHangout),h=byId(g.hangouts,b.dataset.id);if(h.completedAt){modal('Edit Completed Group Hangout',`${field('Plan','plan',h.plan)}${area('What happened','what',h.whatHappened)}<div class="fieldrow">${field('Group points','gp',h.groupPointsEarned,'number','min="0"')}${field('Points for each member','ip',h.individualPointsEarned,'number','min="0"')}</div>`,f=>{let gp=Math.max(0,Number(f.get('gp')||0)),ip=Math.max(0,Number(f.get('ip')||0));g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);g.members.forEach(m=>{let c=byId(state.confidants,m.confidantID);if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);});Object.assign(h,{plan:f.get('plan').trim(),whatHappened:f.get('what').trim(),groupPointsEarned:gp,individualPointsEarned:ip});save();closeModal();render();});}else simplePlanForm('Edit Group Hangout Plan',h,plan=>{h.plan=plan;save();});return;}if(b.dataset.completeGroupHangout){let g=byId(state.groups,b.dataset.completeGroupHangout),h=byId(g.hangouts,b.dataset.id);completeGroupHangoutForm(g,h);return;}if(b.dataset.deleteGroupHangout){let g=byId(state.groups,b.dataset.deleteGroupHangout),h=byId(g.hangouts,b.dataset.id);if(confirm('Delete this group hangout?')){if(h?.completedAt){g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0));g.members.forEach(m=>{let c=byId(state.confidants,m.confidantID);if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0));});}g.hangouts=g.hangouts.filter(x=>x.id!==b.dataset.id);save();render();}return;}});
+  function byId(list,id){return list.find(x=>x.id===id);}document.addEventListener('click',e=>{
+  let b=e.target.closest('button');
+  if(!b)return;
+
+  if(b.dataset.theme&&THEMES[b.dataset.theme]){
+    state.theme=b.dataset.theme;save();applyTheme();render();return;
+  }
+  if(b.dataset.tab){
+    tab=b.dataset.tab;activeConfidant=null;activeGroup=null;render();return;
+  }
+  if(b.dataset.addActivity){activityForm(b.dataset.addActivity);return;}
+  if(b.dataset.editActivity){
+    let list=b.dataset.editActivity==='Task'?state.tasks:state.missions;
+    activityForm(b.dataset.editActivity,byId(list,b.dataset.id));return;
+  }
+  if(b.dataset.deleteActivity){deleteActivity(b.dataset.deleteActivity,b.dataset.id);return;}
+  if(b.dataset.completeActivity){completeActivity(b.dataset.completeActivity,b.dataset.id);return;}
+
+  if(b.hasAttribute('data-downgrade-xp')){
+    downgradeXPForm();return;
+  }
+
+  if(b.dataset.downgradeStat){
+    let name=b.dataset.downgradeStat,x=state.stats[name]||{level:1,train:0};
+    downgradeForm(`Downgrade ${name}`,`${name} Train`,x.train||0,amount=>{
+      x.train=Math.max(0,Number(x.train||0)-amount);
+      state.stats[name]=x;
+    });return;
+  }
+  if(b.dataset.downgradeConf){
+    let c=byId(state.confidants,b.dataset.downgradeConf);
+    if(c)downgradeForm(`Downgrade ${c.name}`,`${c.name} Confidant points`,c.progressPoints,amount=>{
+      c.progressPoints=Math.max(0,Number(c.progressPoints||0)-amount);
+    });return;
+  }
+  if(b.dataset.downgradeGroup){
+    let g=byId(state.groups,b.dataset.downgradeGroup);
+    if(g)downgradeForm(`Downgrade ${g.name}`,`${g.name} group points`,g.progressPoints,amount=>{
+      g.progressPoints=Math.max(0,Number(g.progressPoints||0)-amount);
+    });return;
+  }
+
+  if(b.hasAttribute('data-add-confidant')){confidantForm(null);return;}
+  if(b.dataset.editConf){confidantForm(byId(state.confidants,b.dataset.editConf));return;}
+  if(b.dataset.deleteConf){
+    if(confirm('Delete this Confidant? Groups will no longer include this member.')){
+      state.confidants=state.confidants.filter(c=>c.id!==b.dataset.deleteConf);
+      state.groups.forEach(g=>g.members=g.members.filter(m=>m.confidantID!==b.dataset.deleteConf));
+      save();render();
+    }return;
+  }
+  if(b.dataset.openConf){activeConfidant=b.dataset.openConf;render();return;}
+  if(b.hasAttribute('data-back-conf')){activeConfidant=null;render();return;}
+  if(b.hasAttribute('data-add-group')){groupForm(null);return;}
+  if(b.dataset.editGroup){groupForm(byId(state.groups,b.dataset.editGroup));return;}
+  if(b.dataset.deleteGroup){
+    if(confirm('Delete this group?')){
+      state.groups=state.groups.filter(g=>g.id!==b.dataset.deleteGroup);
+      save();render();
+    }return;
+  }
+  if(b.dataset.openGroup){activeGroup=b.dataset.openGroup;render();return;}
+  if(b.hasAttribute('data-back-group')){activeGroup=null;render();return;}
+
+  if(b.dataset.addHangout){
+    let c=byId(state.confidants,b.dataset.addHangout);
+    simplePlanForm('Plan Hangout',null,plan=>{
+      c.hangouts.push({id:uid(),plan,whatHappened:'',pointsEarned:0,createdAt:new Date().toISOString(),completedAt:null});
+      save();
+    });return;
+  }
+  if(b.dataset.editHangout){
+    let c=byId(state.confidants,b.dataset.editHangout),h=byId(c.hangouts,b.dataset.id);
+    if(h.completedAt){
+      modal('Edit Completed Hangout',`${field('Plan','plan',h.plan)}${area('What happened','what',h.whatHappened)}${field('Points earned','points',h.pointsEarned,'number','min="0" max="500')}`,f=>{
+        let pts=Math.max(0,Number(f.get('points')||0));
+        c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+pts);
+        Object.assign(h,{plan:f.get('plan').trim(),whatHappened:f.get('what').trim(),pointsEarned:pts});
+        save();closeModal();render();
+      });
+    }else simplePlanForm('Edit Hangout Plan',h,plan=>{h.plan=plan;save();});
+    return;
+  }
+  if(b.dataset.completeHangout){
+    let c=byId(state.confidants,b.dataset.completeHangout),h=byId(c.hangouts,b.dataset.id);
+    completeHangoutForm(c,h);return;
+  }
+  if(b.dataset.deleteHangout){
+    let c=byId(state.confidants,b.dataset.deleteHangout);
+    if(confirm('Delete this hangout?')){
+      let h=byId(c.hangouts,b.dataset.id);
+      if(h?.completedAt)c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0));
+      c.hangouts=c.hangouts.filter(x=>x.id!==b.dataset.id);
+      save();render();
+    }return;
+  }
+  if(b.dataset.addPersonalTask){
+    let c=byId(state.confidants,b.dataset.addPersonalTask);
+    modal('New Personal Task',field('Task name','title'),f=>{
+      let title=f.get('title').trim();
+      if(!title)return;
+      c.tasks.push({id:uid(),title,isCompleted:false});
+      save();closeModal();render();
+    });return;
+  }
+  if(b.dataset.editPersonal){
+    let c=byId(state.confidants,b.dataset.editPersonal),t=byId(c.tasks,b.dataset.id);
+    modal('Edit Personal Task',field('Task name','title',t.title),f=>{
+      if(f.get('title').trim())t.title=f.get('title').trim();
+      save();closeModal();render();
+    });return;
+  }
+  if(b.dataset.deletePersonal){
+    let c=byId(state.confidants,b.dataset.deletePersonal),t=byId(c.tasks,b.dataset.id);
+    if(confirm('Delete this personal task?')){
+      if(t.isCompleted){
+        c.progressPoints=Math.max(0,c.progressPoints-1);
+        state.xp=Math.max(0,state.xp-10);
+      }
+      c.tasks=c.tasks.filter(x=>x.id!==b.dataset.id);
+      save();render();
+    }return;
+  }
+  if(b.dataset.addGroupHangout){
+    let g=byId(state.groups,b.dataset.addGroupHangout);
+    simplePlanForm('Plan Group Hangout',null,plan=>{
+      g.hangouts.push({id:uid(),plan,whatHappened:'',groupPointsEarned:0,individualPointsEarned:0,createdAt:new Date().toISOString(),completedAt:null});
+      save();
+    });return;
+  }
+  if(b.dataset.editGroupHangout){
+    let g=byId(state.groups,b.dataset.editGroupHangout),h=byId(g.hangouts,b.dataset.id);
+    if(h.completedAt){
+      modal('Edit Completed Group Hangout',`${field('Plan','plan',h.plan)}${area('What happened','what',h.whatHappened)}<div class="fieldrow">${field('Group points','gp',h.groupPointsEarned,'number','min="0"')}${field('Points for each member','ip',h.individualPointsEarned,'number','min="0"')}</div>`,f=>{
+        let gp=Math.max(0,Number(f.get('gp')||0)),ip=Math.max(0,Number(f.get('ip')||0));
+        g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);
+        g.members.forEach(m=>{
+          let c=byId(state.confidants,m.confidantID);
+          if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);
+        });
+        Object.assign(h,{plan:f.get('plan').trim(),whatHappened:f.get('what').trim(),groupPointsEarned:gp,individualPointsEarned:ip});
+        save();closeModal();render();
+      });
+    }else simplePlanForm('Edit Group Hangout Plan',h,plan=>{h.plan=plan;save();});
+    return;
+  }
+  if(b.dataset.completeGroupHangout){
+    let g=byId(state.groups,b.dataset.completeGroupHangout),h=byId(g.hangouts,b.dataset.id);
+    completeGroupHangoutForm(g,h);return;
+  }
+  if(b.dataset.deleteGroupHangout){
+    let g=byId(state.groups,b.dataset.deleteGroupHangout),h=byId(g.hangouts,b.dataset.id);
+    if(confirm('Delete this group hangout?')){
+      if(h?.completedAt){
+        g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0));
+        g.members.forEach(m=>{
+          let c=byId(state.confidants,m.confidantID);
+          if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0));
+        });
+      }
+      g.hangouts=g.hangouts.filter(x=>x.id!==b.dataset.id);
+      save();render();
+    }return;
+  }
+});
   document.addEventListener('change',e=>{let x=e.target;if(x.dataset.togglePersonal){let c=byId(state.confidants,x.dataset.togglePersonal),t=byId(c.tasks,x.dataset.id);if(t&&!t.isCompleted&&x.checked){t.isCompleted=true;c.progressPoints+=1;state.xp+=10;}else if(t&&t.isCompleted&&!x.checked){t.isCompleted=false;c.progressPoints=Math.max(0,c.progressPoints-1);state.xp=Math.max(0,state.xp-10);}save();render();}if(x.id==='restore-file'&&x.files?.[0])restoreBackup(x.files[0]);});
   async function exportBackup(){let password=prompt('Choose a password for this encrypted backup (at least 8 characters):');if(!password||password.length<8){alert('Use a password with at least 8 characters.');return;}try{let enc=new TextEncoder(),salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),keyMaterial=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']),key=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},keyMaterial,{name:'AES-GCM',length:256},false,['encrypt']),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(state))),toB64=a=>btoa(String.fromCharCode(...a)),payload={format:'phantom-life-encrypted-v1',salt:toB64(salt),iv:toB64(iv),data:toB64(new Uint8Array(cipher))},blob=new Blob([JSON.stringify(payload)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='phantom-life-backup.json';a.click();URL.revokeObjectURL(url);}catch(e){alert('Backup export failed: '+e.message);}}
   async function restoreBackup(file){let password=prompt('Enter the password used for this backup:');if(!password)return;try{let p=JSON.parse(await file.text());if(p.format!=='phantom-life-encrypted-v1')throw Error('This file is not a Phantom Life encrypted backup.');let fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),enc=new TextEncoder(),km=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']),key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:fromB64(p.salt),iterations:250000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['decrypt']),plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromB64(p.iv)},key,fromB64(p.data)),restored=JSON.parse(new TextDecoder().decode(plain));if(!restored||!Array.isArray(restored.confidants)||!Array.isArray(restored.groups))throw Error('Backup data is incomplete.');state={...fresh(),...restored};save();activeConfidant=null;activeGroup=null;tab='home';alert('Backup restored.');render();}catch(e){alert('Could not restore backup. Check the password and file.');}}
