@@ -53,18 +53,28 @@
   function completeActivity(kind,id){
   let list=kind==='Task'?state.tasks:state.missions,a=list.find(x=>x.id===id);
   if(!a||isDone(a))return;
-  modal(`Complete ${kind}`,`${select('Train category','trainStat',['None',...STATS],'None')}${field('Train amount','trainAmount',0,'number','min="0" max="1000" step="1"') }<p class="formhint">Choose the reward for this completion. Select None or enter 0 if you do not want to award Train.</p>`,f=>{
-    const stat=f.get('trainStat'),amount=Math.max(0,Math.min(1000,Math.floor(Number(f.get('trainAmount')||0))));
+
+  modal(`Complete ${kind}`,`
+    ${select('Overall XP reward','awardXP',['Yes','No'],'Yes')}
+    ${select('Train category','trainStat',['None',...STATS],'None')}
+    ${field('Train amount','trainAmount',0,'number','min="0" max="1000" step="1"')}
+    <p class="formhint">Choose whether to receive the 10 overall XP reward. Then choose your Train reward. Select None or enter 0 if you do not want Train.</p>
+  `,f=>{
+    const awardXP=f.get('awardXP')==='Yes';
+    const stat=f.get('trainStat');
+    const amount=Math.max(0,Math.min(1000,Math.floor(Number(f.get('trainAmount')||0))));
+
     if(a.recurrence)a.lastCompletedPeriod=period(a.recurrence);
     else a.isCompleted=true;
 
-    state.xp+=10;
+    if(awardXP)state.xp+=10;
 
     if(stat!=='None'&&amount>0&&STATS.includes(stat)){
       let x=state.stats[stat]||{level:1,train:0};
       if(statInfo(stat).level<100)x.train+=amount;
       state.stats[stat]=x;
     }
+
     save();
     closeModal();
     render();
