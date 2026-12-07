@@ -1,5 +1,5 @@
 
-const CACHE = 'phantom-life-v11';
+const CACHE = 'phantom-life-v12';
 
 const FILES = [
   './',
