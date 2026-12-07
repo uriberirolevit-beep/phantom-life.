@@ -103,6 +103,32 @@
       save();closeModal();render();
     });
   }
+  function downgradeXPForm(){
+  const available=Math.max(0,Math.floor(Number(state.xp)||0));
+
+  if(!available){
+    alert('There is no XP available to remove.');
+    return;
+  }
+
+  modal('Downgrade Overall XP',`
+    <p class="note">Current overall XP: <b>${available}</b>.</p>
+    ${field('XP to remove','amount',1,'number',`min="1" max="${available}" step="1" required`)}
+    <p class="formhint">Removing XP can also lower your Player Level.</p>
+  `,f=>{
+    const amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
+
+    if(amount<=0){
+      alert('Enter an amount greater than zero.');
+      return;
+    }
+
+    state.xp=Math.max(0,state.xp-amount);
+    save();
+    closeModal();
+    render();
+  });
+}
   function completeHangoutForm(c,h){modal('Complete Hangout',`<div class="panel"><b>PLAN</b><p>${esc(h.plan)}</p></div>${area('What happened','what',h.whatHappened||'')}${field('Confidant points earned','points',h.pointsEarned||0,'number','min="0" max="500"')}`,f=>{let points=Math.max(0,Math.min(500,Number(f.get('points')||0)));if(!h.completedAt)c.progressPoints+=points;else c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+points);Object.assign(h,{whatHappened:f.get('what').trim(),pointsEarned:points,completedAt:h.completedAt||new Date().toISOString()});save();closeModal();render();});}
   function completeGroupHangoutForm(g,h){let memberNames=g.members.map(m=>state.confidants.find(c=>c.id===m.confidantID)?.name||'Unknown').join(', ');modal('Complete Group Hangout',`<div class="panel"><b>PLAN</b><p>${esc(h.plan)}</p><div class="note">Members: ${esc(memberNames)}</div></div>${area('What happened','what',h.whatHappened||'')}<div class="fieldrow">${field('Points for the group','groupPoints',h.groupPointsEarned||0,'number','min="0" max="500"')}${field('Points for each member','individualPoints',h.individualPointsEarned||0,'number','min="0" max="500"')}</div><p class="note">Group points advance the group's independent rank. Individual points are awarded to every current group member.</p>`,f=>{let gp=Math.max(0,Math.min(500,Number(f.get('groupPoints')||0))),ip=Math.max(0,Math.min(500,Number(f.get('individualPoints')||0)));if(!h.completedAt){g.progressPoints+=gp;g.members.forEach(m=>{let c=state.confidants.find(x=>x.id===m.confidantID);if(c)c.progressPoints+=ip;});}else{g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);g.members.forEach(m=>{let c=state.confidants.find(x=>x.id===m.confidantID);if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);});}Object.assign(h,{whatHappened:f.get('what').trim(),groupPointsEarned:gp,individualPointsEarned:ip,completedAt:h.completedAt||new Date().toISOString()});save();closeModal();render();});}
   function settingsPage(){return `<div class="panel"><h2>Appearance</h2><p class="note">Choose the main accent color for Phantom Life. Your choice is saved on this device and will remain after you close the app.</p><div class="swatches">${Object.entries(THEMES).map(([key,t])=>`<button type="button" class="swatch ${state.theme===key?'active':''}" data-theme="${key}"><i style="background:${t.dark}"></i><span>${t.name}</span>${state.theme===key?'<span class="grow" style="text-align:right">✓</span>':''}</button>`).join('')}</div></div>`;}
