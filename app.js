@@ -1,9 +1,11 @@
-/* PHANTOM LIFE — expanded web edition v14 */
+/* PHANTOM LIFE — expanded web edition v15 */
 (() => {
   'use strict';
 
   const KEY = 'phantomLifeDataV1';
   const STATS = ['Knowledge','Guts','Proficiency','Kindness','Charm'];
+  const WEEKDAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+
   const THEMES = {
     purple:{name:'Purple',light:'#a78bfa',dark:'#7c3aed'},
     blue:{name:'Blue',light:'#7dd3fc',dark:'#0284c7'},
@@ -61,8 +63,15 @@
     hangouts:Array.isArray(g.hangouts)?g.hangouts:[]
   })):[ ];
 
-  state.confidants.forEach(c=>c.hangouts.forEach(h=>h.xpEarned=Math.max(0,Number(h.xpEarned||0))));
-  state.groups.forEach(g=>g.hangouts.forEach(h=>h.xpEarned=Math.max(0,Number(h.xpEarned||0))));
+  state.confidants.forEach(c=>c.hangouts.forEach(h=>{
+    h.xpEarned=Math.max(0,Number(h.xpEarned||0));
+    h.trainRewards=cleanTrainRewards(h.trainRewards);
+  }));
+
+  state.groups.forEach(g=>g.hangouts.forEach(h=>{
+    h.xpEarned=Math.max(0,Number(h.xpEarned||0));
+    h.trainRewards=cleanTrainRewards(h.trainRewards);
+  }));
 
   state.stats=state.stats&&typeof state.stats==='object'?state.stats:{};
 
@@ -95,6 +104,7 @@
   }
 
   function overdue(a){
+    if(a.recurrence==='Weekly'&&Array.isArray(a.weekdays)&&a.weekdays.length)return false;
     return !!a.dueDate&&a.dueDate<todayISO()&&!isDone(a);
   }
 
@@ -102,6 +112,95 @@
     if(!s)return '';
     const [y,m,d]=s.split('-').map(Number);
     return new Date(y,m-1,d).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+  }
+
+  function cleanTrainRewards(rewards){
+    const result={};
+    if(!rewards||typeof rewards!=='object')return result;
+
+    STATS.forEach(s=>{
+      const amount=Math.max(0,Math.min(1000,Math.floor(Number(rewards[s]||0))));
+      if(amount>0)result[s]=amount;
+    });
+
+    return result;
+  }
+
+  function trainRewardFields(existing={}){
+    const rewards=cleanTrainRewards(existing);
+
+    return `
+      <div class="train-reward-section">
+        <b>Train rewards</b>
+        <p class="formhint">Select as many stats as you want. Each selected stat has its own Train amount.</p>
+
+        ${STATS.map(s=>`
+          <div class="train-reward-row">
+            <label class="train-check">
+              <input type="checkbox" name="train_${s}" value="yes" ${rewards[s]?'checked':''}>
+              <span>${s}</span>
+            </label>
+            <div class="train-amount">
+              <input
+                type="number"
+                name="trainAmount_${s}"
+                value="${rewards[s]||0}"
+                min="0"
+                max="1000"
+                step="1"
+                aria-label="${s} Train amount"
+              >
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function readTrainRewards(formData){
+    const rewards={};
+
+    STATS.forEach(s=>{
+      if(formData.get(`train_${s}`)!=='yes')return;
+
+      const amount=Math.max(
+        0,
+        Math.min(1000,Math.floor(Number(formData.get(`trainAmount_${s}`)||0)))
+      );
+
+      if(amount>0)rewards[s]=amount;
+    });
+
+    return rewards;
+  }
+
+  function applyTrainRewardsChange(previous={},next={}){
+    const oldRewards=cleanTrainRewards(previous);
+    const newRewards=cleanTrainRewards(next);
+    const applied={};
+
+    STATS.forEach(s=>{
+      let x=state.stats[s]||{level:1,train:0};
+
+      x.train=Math.max(0,Number(x.train||0)-(oldRewards[s]||0));
+      state.stats[s]=x;
+
+      const amount=newRewards[s]||0;
+
+      if(amount>0&&statInfo(s).level<100){
+        x.train+=amount;
+        applied[s]=amount;
+      }
+
+      state.stats[s]=x;
+    });
+
+    return applied;
+  }
+
+  function trainSummary(rewards){
+    const r=cleanTrainRewards(rewards);
+    return STATS.filter(s=>r[s]).map(s=>`${s} +${r[s]}`).join(' · ');
   }
 
   const css=`
@@ -169,7 +268,7 @@
   .activity-card.is-overdue{border:1px solid #d94b61;box-shadow:inset 3px 0 #e34d65}
   .activity-main{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-width:0}
   .activity-info{flex:1;min-width:0;overflow-wrap:anywhere}
-  .activity-controls,.activity-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;min-width:0}
+  .activity-actions,.activity-controls{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;min-width:0}
   .activity-title{margin:0 0 7px;font-size:16px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
   .activity-meta{display:flex;flex-wrap:wrap;gap:4px}
   .text-content,.item p,.panel p,.note{overflow-wrap:anywhere;word-break:normal;white-space:pre-wrap}
@@ -188,6 +287,16 @@
   .calendar-chip.overdue-chip{background:#7d2939;color:white}
   .calendar-more{font-size:9px;color:var(--muted)}
   .calendar-legend{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
+  .weekday-options{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:8px}
+  .weekday-options[hidden]{display:none}
+  .weekday-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px}
+  .weekday-check{display:flex;align-items:center;gap:8px;padding:5px 0}
+  .weekday-check label{margin:0;color:white}
+  .train-reward-section{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:15px;background:var(--panel2)}
+  .train-reward-section>p{margin-top:5px}
+  .train-reward-row{display:grid;grid-template-columns:1fr minmax(90px,130px);align-items:center;gap:12px;padding:6px 0;border-top:1px solid var(--line)}
+  .train-check{display:flex;align-items:center;gap:9px;margin:0;color:white}
+  .train-amount input{padding:8px}
   @media(max-width:480px){
     #pl-app{padding-left:11px;padding-right:11px}
     .activity-main{display:block}
@@ -307,7 +416,28 @@
   }
 
   function select(label,name,options,value){
-    return `<label>${esc(label)}</label><select name="${esc(name)}">${options.map(o=>`<option value="${esc(o)}" ${o===value?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
+    return `<label>${esc(label)}</label><select name="${esc(name)}">${options.map(o=>{
+      let v=typeof o==='object'?o.value:o;
+      let text=typeof o==='object'?o.label:o;
+      return `<option value="${esc(v)}" ${v===value?'selected':''}>${esc(text)}</option>`;
+    }).join('')}</select>`;
+  }
+
+  function weekdayFields(selected=[]){
+    return `
+      <div class="weekday-options" id="weekday-options" ${selected.length||!selected?'':'hidden'}>
+        <b>Repeat on these weekdays</b>
+        <p class="formhint">Select one or more days. The task will appear on these days every week in your Calendar.</p>
+        <div class="weekday-grid">
+          ${WEEKDAYS.map((day,i)=>`
+            <div class="weekday-check">
+              <input type="checkbox" name="weekday" value="${i}" ${selected.includes(i)?'checked':''}>
+              <label>${day}</label>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
   }
 
   function activityForm(kind,item){
@@ -317,33 +447,78 @@
       dueDate:'',
       priority:'Medium',
       isCompleted:false,
-      lastCompletedPeriod:''
+      lastCompletedPeriod:'',
+      weekdays:[]
     };
+
+    const existingWeekdays=Array.isArray(a.weekdays)?a.weekdays:[];
+    const specific=a.recurrence==='Weekly'&&existingWeekdays.length>0;
+    const recurrenceValue=specific?'Weekly-specific':(a.recurrence||'One-time');
+
+    const recurrenceOptions=[
+      {value:'One-time',label:'One-time'},
+      {value:'Daily',label:'Daily'},
+      {value:'Weekly',label:'Weekly'}
+    ];
+
+    if(kind==='Task'){
+      recurrenceOptions.push({value:'Weekly-specific',label:'Weekly (specific weekdays)'});
+      if(!item)recurrenceOptions.push({value:'Completed',label:'Completed'});
+    }
 
     modal(`${item?'Edit':'New'} ${kind}`,`
       ${field('Name','title',a.title)}
       <div class="fieldrow">
-        ${select('Frequency','recurrence',['One-time','Daily','Weekly'],a.recurrence||'One-time')}
+        ${select('Frequency','recurrence',recurrenceOptions,recurrenceValue)}
         ${select('Priority','priority',['Low','Medium','High'],a.priority||'Medium')}
       </div>
+      ${kind==='Task'?weekdayFields(existingWeekdays):''}
       ${field('Deadline (optional)','dueDate',a.dueDate||'','date')}
-      <p class="formhint">Choose the Train reward when you complete this ${kind.toLowerCase()}. Missions also let you choose an overall XP reward at completion.</p>
+      <p class="formhint">
+        Choose the Train reward when you complete this ${kind.toLowerCase()}.
+        Missions also let you choose an overall XP reward at completion.
+        ${kind==='Task'&&!item?' Choosing Completed will open the completion menu immediately after creating the task.':''}
+      </p>
     `,f=>{
       let title=f.get('title').trim();
       if(!title)return;
 
-      let recurrence=f.get('recurrence');
+      let selected=f.get('recurrence');
+      const completedImmediately=kind==='Task'&&!item&&selected==='Completed';
+      const newSpecific=kind==='Task'&&selected==='Weekly-specific';
+
+      let recurrence=selected==='One-time'||selected==='Completed'?'':newSpecific?'Weekly':selected;
+      let weekdays=newSpecific
+        ?f.getAll('weekday').map(Number).filter(n=>Number.isInteger(n)&&n>=0&&n<=6)
+        :[];
+
+      if(newSpecific&&!weekdays.length){
+        alert('Select at least one weekday for this weekly task.');
+        return;
+      }
+
+      let scheduleChanged=
+        a.recurrence!==recurrence||
+        JSON.stringify((a.weekdays||[]).slice().sort())!==JSON.stringify(weekdays.slice().sort());
 
       let updated={
         ...a,
         id:a.id||uid(),
         title,
-        recurrence:recurrence==='One-time'?'':recurrence,
+        recurrence,
+        weekdays,
         dueDate:f.get('dueDate')||'',
         priority:f.get('priority'),
-        isCompleted:a.recurrence!==recurrence?false:!!a.isCompleted,
-        lastCompletedPeriod:a.recurrence!==recurrence?'':(a.lastCompletedPeriod||'')
+        isCompleted:scheduleChanged?false:!!a.isCompleted,
+        lastCompletedPeriod:scheduleChanged?'':(a.lastCompletedPeriod||'')
       };
+
+      if(completedImmediately){
+        updated.recurrence='';
+        updated.weekdays=[];
+        updated.isCompleted=false;
+        updated.lastCompletedPeriod='';
+      }
 
       delete updated.trainStat;
       delete updated.trainReward;
@@ -357,7 +532,22 @@
       save();
       closeModal();
       render();
+
+      if(completedImmediately){
+        completeActivity('Task',updated.id);
+      }
     });
+
+    const recurrenceSelect=$('select[name="recurrence"]',modalRoot);
+    const weekdayBox=$('#weekday-options',modalRoot);
+
+    if(recurrenceSelect&&weekdayBox){
+      const updateWeekdays=()=>{
+        weekdayBox.hidden=recurrenceSelect.value!=='Weekly-specific';
+      };
+      recurrenceSelect.addEventListener('change',updateWeekdays);
+      updateWeekdays();
+    }
   }
 
   function completeActivity(kind,id){
@@ -372,16 +562,14 @@
 
     modal(`Complete ${kind}`,`
       ${rewardFields}
-      ${select('Train category','trainStat',['None',...STATS],'None')}
-      ${field('Train amount','trainAmount',0,'number','min="0" max="1000" step="1"')}
-      <p class="formhint">Choose your Train reward. Select None or enter 0 if you do not want Train.</p>
+      ${trainRewardFields()}
+      <p class="formhint">Your selected Train rewards will be added to each corresponding stat.</p>
     `,f=>{
       const xp=kind==='Mission'
         ?Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpReward')||0))))
         :(f.get('awardXP')==='Yes'?10:0);
 
-      const stat=f.get('trainStat');
-      const amount=Math.max(0,Math.min(1000,Math.floor(Number(f.get('trainAmount')||0))));
+      const rewards=readTrainRewards(f);
 
       if(a.recurrence)a.lastCompletedPeriod=period(a.recurrence);
       else a.isCompleted=true;
@@ -393,11 +581,8 @@
 
       state.xp+=xp;
 
-      if(stat!=='None'&&amount>0&&STATS.includes(stat)){
-        let x=state.stats[stat]||{level:1,train:0};
-        if(statInfo(stat).level<100)x.train+=amount;
-        state.stats[stat]=x;
-      }
+      applyTrainRewardsChange({},rewards);
+      a.lastTrainRewards=rewards;
 
       save();
       closeModal();
@@ -427,6 +612,9 @@
       <div class="activity-list">
         ${list.length?list.map(a=>{
           let done=isDone(a),late=overdue(a);
+          let weekdayLabel=(a.recurrence==='Weekly'&&a.weekdays?.length)
+            ?a.weekdays.slice().sort((x,y)=>x-y).map(n=>WEEKDAYS[n].slice(0,3)).join(', ')
+            :'';
 
           return `
             <article class="activity-card ${done?'completed':''} ${late?'is-overdue':''}">
@@ -435,6 +623,7 @@
                   <h3 class="activity-title">${esc(a.title)}</h3>
                   <div class="activity-meta">
                     <span class="pill">${esc(a.recurrence||'One-time')}</span>
+                    ${weekdayLabel?`<span class="pill">${esc(weekdayLabel)}</span>`:''}
                     ${a.priority?`<span class="pill">${esc(a.priority)} priority</span>`:''}
                     ${a.dueDate?`<span class="pill ${late?'overdue-text':''}">Due ${esc(dateLabel(a.dueDate))}</span>`:''}
                     ${late?'<span class="pill overdue-text">OVERDUE</span>':''}
@@ -668,7 +857,7 @@
           <button class="btn tiny" data-add-hangout="${c.id}">+ Plan hangout</button>
         </div>
 
-        <p class="note">Create a plan, then record what happened and the points and XP earned when you complete it.</p>
+        <p class="note">Create a plan, then record what happened and the points, Train, and XP earned when you complete it.</p>
 
         ${planned.map(h=>`
           <article class="item">
@@ -692,6 +881,7 @@
             <p class="text-content">${esc(h.whatHappened||'No notes added.')}</p>
             <span class="pill">POINTS EARNED: ${h.pointsEarned||0}</span>
             <span class="pill">XP EARNED: ${h.xpEarned||0}</span>
+            ${trainSummary(h.trainRewards)?`<div class="pill">TRAIN: ${esc(trainSummary(h.trainRewards))}</div>`:''}
             <div class="actions">
               <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit record</button>
               <button class="btn tiny danger" data-delete-hangout="${c.id}" data-id="${h.id}">Delete</button>
@@ -761,7 +951,7 @@
           <button class="btn tiny" data-add-group-hangout="${g.id}">+ Plan group hangout</button>
         </div>
 
-        <p class="note">Each completed hangout can award points to the group, points to every group member, and overall XP.</p>
+        <p class="note">Each completed hangout can award points to the group, points to every group member, overall XP, and multiple Train rewards.</p>
 
         ${planned.map(h=>`
           <article class="item">
@@ -786,12 +976,13 @@
             <span class="pill">GROUP POINTS: ${h.groupPointsEarned||0}</span>
             <span class="pill">POINTS FOR EACH MEMBER: ${h.individualPointsEarned||0}</span>
             <span class="pill">XP EARNED: ${h.xpEarned||0}</span>
+            ${trainSummary(h.trainRewards)?`<div class="pill">TRAIN: ${esc(trainSummary(h.trainRewards))}</div>`:''}
             <div class="actions">
               <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit record</button>
               <button class="btn tiny danger" data-delete-group-hangout="${g.id}" data-id="${h.id}">Delete</button>
             </div>
           </article>
-        `).join('')||'<p class="empty">No completed group hangouts.</p>'}
+        `).join('')||'<p class="empty">No completed group hangouts yet.</p>'}
       </div>
     `;
   }
@@ -956,10 +1147,12 @@
       ${area('What happened','what',h.whatHappened||'')}
       ${field('Confidant points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
       ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
-      <p class="formhint">Enter 0 if you do not want to award XP.</p>
+      ${trainRewardFields(h.trainRewards)}
+      <p class="formhint">Enter 0 for any reward you do not want to award.</p>
     `,f=>{
       let points=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
       let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
+      let rewards=readTrainRewards(f);
 
       if(!h.completedAt){
         c.progressPoints+=points;
@@ -969,10 +1162,13 @@
         state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
       }
 
+      const applied=applyTrainRewardsChange(h.trainRewards,rewards);
+
       Object.assign(h,{
         whatHappened:f.get('what').trim(),
         pointsEarned:points,
         xpEarned:xp,
+        trainRewards:applied,
         completedAt:h.completedAt||new Date().toISOString()
       });
 
@@ -997,11 +1193,13 @@
         ${field('Points for each member','individualPoints',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
       </div>
       ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
+      ${trainRewardFields(h.trainRewards)}
       <p class="note">Group points advance the group's independent rank. Individual points are awarded to every current group member.</p>
     `,f=>{
       let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('groupPoints')||0))));
       let ip=Math.max(0,Math.min(500,Math.floor(Number(f.get('individualPoints')||0))));
       let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
+      let rewards=readTrainRewards(f);
 
       if(!h.completedAt){
         g.progressPoints+=gp;
@@ -1019,11 +1217,14 @@
         state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
       }
 
+      const applied=applyTrainRewardsChange(h.trainRewards,rewards);
+
       Object.assign(h,{
         whatHappened:f.get('what').trim(),
         groupPointsEarned:gp,
         individualPointsEarned:ip,
         xpEarned:xp,
+        trainRewards:applied,
         completedAt:h.completedAt||new Date().toISOString()
       });
 
@@ -1033,13 +1234,34 @@
     });
   }
 
-  /* MONTHLY CALENDAR */
+  /* CALENDAR */
 
   function calendarEvents(date){
-    return [
-      ...state.tasks.filter(a=>a.dueDate===date).map(a=>({kind:'Task',item:a})),
-      ...state.missions.filter(a=>a.dueDate===date).map(a=>({kind:'Mission',item:a}))
-    ];
+    const events=[];
+
+    state.tasks.forEach(a=>{
+      if(a.dueDate===date){
+        events.push({kind:'Task',item:a,weeklyOccurrence:false});
+      }
+    });
+
+    state.tasks.forEach(a=>{
+      if(a.recurrence!=='Weekly'||!Array.isArray(a.weekdays)||!a.weekdays.length)return;
+
+      const weekday=new Date(dateUTC(date)).getUTCDay();
+
+      if(a.weekdays.includes(weekday)&&!events.some(e=>e.kind==='Task'&&e.item.id===a.id)){
+        events.push({kind:'Task',item:a,weeklyOccurrence:true});
+      }
+    });
+
+    state.missions.forEach(a=>{
+      if(a.dueDate===date){
+        events.push({kind:'Mission',item:a,weeklyOccurrence:false});
+      }
+    });
+
+    return events;
   }
 
   function tagsOn(date){
@@ -1120,7 +1342,7 @@
       <div class="calendar-grid">${cells}</div>
 
       <div class="calendar-legend">
-        <span class="pill">● Task deadline</span>
+        <span class="pill">● Task / weekly task</span>
         <span class="pill">◆ Mission deadline</span>
         <span class="pill">Colored label = date tag</span>
       </div>
@@ -1150,7 +1372,7 @@
             <b>${ev.kind==='Mission'?'Mission':'Task'}: ${esc(ev.item.title)}</b>
             <div class="sub small">
               ${ev.item.priority?esc(ev.item.priority)+' priority · ':''}
-              ${isDone(ev.item)?'Completed':'Deadline'}
+              ${ev.weeklyOccurrence?'Weekly occurrence':isDone(ev.item)?'Completed':'Deadline'}
               ${overdue(ev.item)?' · OVERDUE':''}
             </div>
             <div class="actions">
@@ -1454,6 +1676,7 @@
           whatHappened:'',
           pointsEarned:0,
           xpEarned:0,
+          trainRewards:{},
           createdAt:new Date().toISOString(),
           completedAt:null
         });
@@ -1472,18 +1695,23 @@
           ${area('What happened','what',h.whatHappened)}
           ${field('Points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
           ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
+          ${trainRewardFields(h.trainRewards)}
         `,f=>{
           let pts=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
           let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
+          let rewards=readTrainRewards(f);
 
           c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+pts);
           state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
+
+          const applied=applyTrainRewardsChange(h.trainRewards,rewards);
 
           Object.assign(h,{
             plan:f.get('plan').trim(),
             whatHappened:f.get('what').trim(),
             pointsEarned:pts,
-            xpEarned:xp
+            xpEarned:xp,
+            trainRewards:applied
           });
 
           save();
@@ -1516,6 +1744,7 @@
         if(h?.completedAt){
           c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0));
           state.xp=Math.max(0,state.xp-(h.xpEarned||0));
+          applyTrainRewardsChange(h.trainRewards,{});
         }
 
         c.hangouts=c.hangouts.filter(x=>x.id!==b.dataset.id);
@@ -1581,6 +1810,7 @@
           groupPointsEarned:0,
           individualPointsEarned:0,
           xpEarned:0,
+          trainRewards:{},
           createdAt:new Date().toISOString(),
           completedAt:null
         });
@@ -1602,10 +1832,12 @@
             ${field('Points for each member','ip',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
           </div>
           ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
+          ${trainRewardFields(h.trainRewards)}
         `,f=>{
           let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('gp')||0))));
           let ip=Math.max(0,Math.min(500,Math.floor(Number(f.get('ip')||0))));
           let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
+          let rewards=readTrainRewards(f);
 
           g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);
 
@@ -1616,12 +1848,15 @@
 
           state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
 
+          const applied=applyTrainRewardsChange(h.trainRewards,rewards);
+
           Object.assign(h,{
             plan:f.get('plan').trim(),
             whatHappened:f.get('what').trim(),
             groupPointsEarned:gp,
             individualPointsEarned:ip,
-            xpEarned:xp
+            xpEarned:xp,
+            trainRewards:applied
           });
 
           save();
@@ -1659,6 +1894,7 @@
           });
 
           state.xp=Math.max(0,state.xp-(h.xpEarned||0));
+          applyTrainRewardsChange(h.trainRewards,{});
         }
 
         g.hangouts=g.hangouts.filter(x=>x.id!==b.dataset.id);
@@ -1848,12 +2084,18 @@
       state.confidants.forEach(c=>{
         c.hangouts=Array.isArray(c.hangouts)?c.hangouts:[];
         c.tasks=Array.isArray(c.tasks)?c.tasks:[];
-        c.hangouts.forEach(h=>h.xpEarned=Math.max(0,Number(h.xpEarned||0)));
+        c.hangouts.forEach(h=>{
+          h.xpEarned=Math.max(0,Number(h.xpEarned||0));
+          h.trainRewards=cleanTrainRewards(h.trainRewards);
+        });
       });
 
       state.groups.forEach(g=>{
         g.hangouts=Array.isArray(g.hangouts)?g.hangouts:[];
-        g.hangouts.forEach(h=>h.xpEarned=Math.max(0,Number(h.xpEarned||0)));
+        g.hangouts.forEach(h=>{
+          h.xpEarned=Math.max(0,Number(h.xpEarned||0));
+          h.trainRewards=cleanTrainRewards(h.trainRewards);
+        });
       });
 
       state.stats=state.stats&&typeof state.stats==='object'?state.stats:{};
