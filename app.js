@@ -1,4 +1,4 @@
-/* PHANTOM LIFE — expanded web edition v15 */
+/* PHANTOM LIFE — expanded web edition v16 */
 (() => {
   'use strict';
 
@@ -373,32 +373,47 @@
   }
 
   function period(freq){
-  let d=new Date();
-
-  if(freq==='Daily')return todayISO();
-
-  let u=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
-  let year=u.getUTCFullYear();
-  let start=new Date(Date.UTC(year,0,1));
-
-  let week=Math.ceil((((u-start)/86400000)+1)/7);
-
-  return String(year)+'-W'+String(week).padStart(2,'0');
-}
-
-  function activityPeriod(a){
-    if(a.recurrence==='Daily')return period('Daily');
-    if(a.recurrence==='Weekly'||(a.recurrence==='Weekly'&&a.weekdays?.length))return period('Weekly');
-    return 'once';
+    let d=new Date();
+    if(freq==='Daily')return todayISO();
+    let u=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
+    let day=u.getUTCDay()||7;
+    u.setUTCDate(u.getUTCDate()+4-day);
+    let year=u.getUTCFullYear(),start=new Date(Date.UTC(year,0,1));
+    return `${year}-W${String(Math.ceil((((u-start)/86400000)+1)/7)).padStart(2,'0')}`;
   }
 
   function isSpecificWeekdayTask(a){
     return a.recurrence==='Weekly'&&Array.isArray(a.weekdays)&&a.weekdays.length>0;
   }
 
+  // The calendar is Sunday-first, so weekday-specific tasks use a Sunday-to-Saturday
+  // period. Ordinary Weekly tasks retain the original period key to preserve progress.
+  function sundayWeekPeriod(date=new Date()){
+    const start=new Date(date.getFullYear(),date.getMonth(),date.getDate());
+    start.setDate(start.getDate()-start.getDay());
+    return `sun-${start.getFullYear()}-${String(start.getMonth()+1).padStart(2,'0')}-${String(start.getDate()).padStart(2,'0')}`;
+  }
+
+  function activityPeriod(a){
+    if(a.recurrence==='Daily')return period('Daily');
+    if(a.recurrence==='Weekly')return isSpecificWeekdayTask(a)?sundayWeekPeriod():period('Weekly');
+    return 'once';
+  }
+
+  // Migrate in-progress weekly-specific tasks from the previous Monday-based key
+  // only when that key represents the current week. This avoids losing this week's work.
+  state.tasks.forEach(a=>{
+    if(!isSpecificWeekdayTask(a))return;
+    const oldWeek=period('Weekly'),newWeek=activityPeriod(a);
+    if(a.lastCompletedPeriod===oldWeek)a.lastCompletedPeriod=newWeek;
+    if(a.lastSkippedPeriod===oldWeek)a.lastSkippedPeriod=newWeek;
+    if(a.completionPeriod===oldWeek)a.completionPeriod=newWeek;
+  });
+
   function isDone(a){
     if(a.recurrence==='Daily'||a.recurrence==='Weekly'){
-      return a.lastCompletedPeriod===period(a.recurrence)||a.lastSkippedPeriod===period(a.recurrence);
+      const key=activityPeriod(a);
+      return a.lastCompletedPeriod===key||a.lastSkippedPeriod===key;
     }
     return !!a.isCompleted;
   }
@@ -554,13 +569,15 @@
       let updated={...a,id:a.id||uid(),title,recurrence,weekdays,dueDate,priority:f.get('priority'),multiComplete,requiredCompletions,
         isCompleted:scheduleChanged?false:!!a.isCompleted,
         lastCompletedPeriod:scheduleChanged?'':(a.lastCompletedPeriod||''),
+        lastSkippedPeriod:scheduleChanged?'':(a.lastSkippedPeriod||''),
+        skippedDates:scheduleChanged?[]:(Array.isArray(a.skippedDates)?a.skippedDates:[]),
         completionPeriod:scheduleChanged?'':(a.completionPeriod||''),
         completionCount:scheduleChanged?0:Number(a.completionCount||0),
-        completionSteps:scheduleChanged?[]:(a.completionSteps||[]),
-        completedWeekdays:scheduleChanged?[]:(a.completedWeekdays||[])
+        completionSteps:scheduleChanged?[]:(Array.isArray(a.completionSteps)?a.completionSteps:[]),
+        completedWeekdays:scheduleChanged?[]:(Array.isArray(a.completedWeekdays)?a.completedWeekdays:[])
       };
       if(completedImmediately){
-        updated.recurrence='';updated.weekdays=[];updated.isCompleted=false;updated.lastCompletedPeriod='';updated.multiComplete=false;updated.requiredCompletions=1;
+        updated.recurrence='';updated.weekdays=[];updated.isCompleted=false;updated.lastCompletedPeriod='';updated.lastSkippedPeriod='';updated.skippedDates=[];updated.multiComplete=false;updated.requiredCompletions=1;
       }
       delete updated.trainStat;delete updated.trainReward;
       let list=kind==='Task'?state.tasks:state.missions;
@@ -629,18 +646,21 @@
     `,f=>{
       const xp=kind==='Mission'?Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpReward')||0)))):(f.get('awardXP')==='Yes'?10:0);
       const rewards=readTrainRewards(f);
-      if(recurring)a.lastCompletedPeriod=period(a.recurrence);else a.isCompleted=true;
+      if(recurring)a.lastCompletedPeriod=activityPeriod(a);else a.isCompleted=true;
       a.lastSkippedPeriod='';
       if(kind==='Mission'){a.lastCompletionXP=xp;a.xpEarned=xp;}
       state.xp+=xp;applyTrainRewardsChange({},rewards);a.lastTrainRewards=rewards;
       save();closeModal();render();
     });
   }
-
-  function cancelActivityThisTime(id){
+    function cancelActivityThisTime(id){
     const a=byId(state.tasks,id);
-    if(!a||!['Daily','Weekly'].includes(a.recurrence))return;
+    if(!a||!['Daily','Weekly'].includes(a.recurrence)||isDone(a))return;
     const specific=isSpecificWeekdayTask(a);
+    if(specific){
+      const progress=taskProgress(a);
+      if(!a.weekdays.includes(todayWeekday())||progress.weekdays.includes(todayWeekday())||todayWasSkipped(a))return;
+    }
     const message=specific
       ?`Cancel today's occurrence of "${a.title}"? It will remain scheduled for its other selected weekdays.`
       :`Cancel "${a.title}" for this ${a.recurrence.toLowerCase()} period? It will be available again in the next period.`;
@@ -649,7 +669,7 @@
       a.skippedDates=Array.isArray(a.skippedDates)?a.skippedDates:[];
       if(!a.skippedDates.includes(todayISO()))a.skippedDates.push(todayISO());
     }else{
-      a.lastSkippedPeriod=period(a.recurrence);
+      a.lastSkippedPeriod=activityPeriod(a);
     }
     save();render();
   }
@@ -683,7 +703,7 @@
       let weekdayLabel=specific?a.weekdays.slice().sort((x,y)=>x-y).map(n=>WEEKDAYS[n].slice(0,3)).join(', '):'';
       let controls='';
       if(done){
-        controls=`<span class="done small">${a.lastSkippedPeriod===period(a.recurrence)?'↷ Cancelled for this period':'✓ Completed for this period'}</span>`;
+        controls=`<span class="done small">${a.lastSkippedPeriod===activityPeriod(a)?'↷ Cancelled for this period':'✓ Completed for this period'}</span>`;
       }else if(specific){
         controls=a.weekdays.slice().sort((x,y)=>x-y).map(day=>{
           let completed=progress.weekdays.includes(day),isToday=day===todayWeekday(),skipped=isToday&&todayWasSkipped(a);
@@ -700,7 +720,8 @@
       }else{
         controls=`<button class="btn tiny" data-complete-activity="${kind}" data-id="${a.id}">Complete ${kind}</button>`;
       }
-      if(kind==='Task'&&!done&&['Daily','Weekly'].includes(a.recurrence)&&(!specific||a.weekdays.includes(todayWeekday())))controls+=`<button class="btn tiny secondary" data-cancel-activity="${a.id}">Cancel this time</button>`;
+      const canCancelToday=!specific||(a.weekdays.includes(todayWeekday())&&!progress.weekdays.includes(todayWeekday())&&!todayWasSkipped(a));
+      if(kind==='Task'&&!done&&['Daily','Weekly'].includes(a.recurrence)&&canCancelToday)controls+=`<button class="btn tiny secondary" data-cancel-activity="${a.id}">Cancel this time</button>`;
       return `
         <article class="activity-card ${done?'completed':''} ${late?'is-overdue':''}">
           <div class="activity-main"><div class="activity-info">
@@ -762,7 +783,8 @@
           <button class="btn tiny secondary" data-downgrade-xp>Downgrade XP</button>
         </div>
       </div>
-            <div class="panel">
+
+      <div class="panel">
         <h2>MISSION DEADLINES</h2>
         <p class="note">Countdown for your active missions with deadlines.</p>
 
@@ -824,7 +846,7 @@
       }).join('')}
     `;
   }
-
+  
   function confPage(){
     return `
       <div class="topline">
@@ -992,6 +1014,7 @@
       </div>
     `;
   }
+
   function groupProfile(g){
     let p=rankInfo(g.progressPoints);
     let planned=g.hangouts.filter(h=>!h.completedAt);
@@ -1141,7 +1164,7 @@
       render();
     });
   }
-  function simplePlanForm(title,old,saveFn){
+    function simplePlanForm(title,old,saveFn){
     modal(title,area('Plan','plan',old?.plan||''),f=>{
       let plan=f.get('plan').trim();
       if(!plan)return;
@@ -1461,8 +1484,7 @@
       </div>
     `;
   }
-
-  function calendarTagForm(tag){
+    function calendarTagForm(tag){
     let t=tag||{
       name:'',
       color:'#a78bfa',
@@ -1519,7 +1541,7 @@
 
         <div class="swatches">
           ${Object.entries(THEMES).map(([key,t])=>`
-                      <button type="button" class="swatch ${state.theme===key?'active':''}" data-theme="${key}">
+            <button type="button" class="swatch ${state.theme===key?'active':''}" data-theme="${key}">
               <i style="background:${t.dark}"></i>
               <span>${t.name}</span>
               ${state.theme===key?'<span class="grow" style="text-align:right">✓</span>':''}
@@ -1995,7 +2017,8 @@
       }
       return;
     }
-        /* CALENDAR CONTROLS */
+
+    /* CALENDAR CONTROLS */
 
     if(b.hasAttribute('data-calendar-prev')){
       calendarCursor.setMonth(calendarCursor.getMonth()-1);
@@ -2052,8 +2075,7 @@
       return;
     }
   });
-
-  document.addEventListener('change',e=>{
+    document.addEventListener('change',e=>{
     let x=e.target;
 
     if(x.dataset.togglePersonal){
