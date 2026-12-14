@@ -87,7 +87,34 @@
       </div>
     </form>
   </dialog>
+<script>
+(function () {
+  function showError(message) {
+    let box = document.getElementById('phantom-error');
+    if (!box) {
+      box = document.createElement('pre');
+      box.id = 'phantom-error';
+      box.style.cssText =
+        'position:fixed;inset:10px;z-index:999999;background:#200;color:#fff;padding:18px;white-space:pre-wrap;overflow:auto;font-size:14px;';
+      document.body.appendChild(box);
+    }
+    box.textContent += message + '\n\n';
+  }
 
+  window.addEventListener('error', function (event) {
+    showError(
+      'ERROR: ' +
+      (event.message || 'A file failed to load') +
+      '\nFile: ' + (event.filename || 'Unknown') +
+      '\nLine: ' + (event.lineno || 'Unknown')
+    );
+  }, true);
+
+  window.addEventListener('unhandledrejection', function (event) {
+    showError('PROMISE ERROR: ' + String(event.reason));
+  });
+})();
+</script>
   <script src="app.js"></script>
 </body>
 </html>
