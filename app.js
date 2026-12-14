@@ -373,15 +373,18 @@
   }
 
   function period(freq){
-    let d=new Date();
-    if(freq==='Daily')return todayISO();
-    let u=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
-    let day=u.getUTCDay()||7;
+  let d=new Date();
 
-```javascript
-    let year=u.getUTCFullYear(),start=new Date(Date.UTC(year,0,1));
-    return `${year}-W${String(Math.ceil((((u-start)/86400000)+1)/7)).padStart(2,'0')}`;
-  }
+  if(freq==='Daily')return todayISO();
+
+  let u=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
+  let year=u.getUTCFullYear();
+  let start=new Date(Date.UTC(year,0,1));
+
+  let week=Math.ceil((((u-start)/86400000)+1)/7);
+
+  return String(year)+'-W'+String(week).padStart(2,'0');
+}
 
   function activityPeriod(a){
     if(a.recurrence==='Daily')return period('Daily');
