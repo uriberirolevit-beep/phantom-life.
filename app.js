@@ -378,9 +378,6 @@
     let u=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
     let day=u.getUTCDay()||7;
 
-
-**Part 2 of 6**
-
 ```javascript
     let year=u.getUTCFullYear(),start=new Date(Date.UTC(year,0,1));
     return `${year}-W${String(Math.ceil((((u-start)/86400000)+1)/7)).padStart(2,'0')}`;
