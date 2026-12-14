@@ -1,4 +1,4 @@
-/* PHANTOM LIFE — expanded web edition v16 */
+/* PHANTOM LIFE — expanded web edition v18 */
 (() => {
   'use strict';
 
