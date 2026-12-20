@@ -41,6 +41,7 @@
   state.tasks=Array.isArray(state.tasks)?state.tasks:[];
   state.missions=Array.isArray(state.missions)?state.missions:[];
   state.calendarTags=Array.isArray(state.calendarTags)?state.calendarTags:[];
+  // Missions support only One-time and Deadline schedules. Preserve existing due dates.
   state.missions.forEach(a=>{
     if(!['','Deadline',undefined,null].includes(a.recurrence)){
       a.recurrence=a.dueDate?'Deadline':'';
@@ -66,7 +67,7 @@
     name:g.name||'Confidant Group',
     members:Array.isArray(g.members)?g.members:[],
     progressPoints:Number(g.progressPoints||0),
-    hangouts:Array.isArray(g.hangouts)?g.hangouts:[]
+    hangouts:Array.isArray(g.hangouts)?g.hangouts:[],
   })):[ ];
 
   state.confidants.forEach(c=>c.hangouts.forEach(h=>{
@@ -235,6 +236,7 @@
   .row{display:flex;align-items:flex-start;gap:10px;min-width:0}
   .grow{flex:1;min-width:0}
   .item{padding:13px 0;border-bottom:1px solid var(--line);min-width:0}
+  .item.is-overdue{border-left:3px solid #e34d65;padding-left:10px}
   .item:last-child{border:0}
   .item h3{font-size:16px;margin:0 0 5px;overflow-wrap:anywhere}
   .actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px;min-width:0}
@@ -298,8 +300,6 @@
   .calendar-chip.event{background:#49346a;color:#eee}
   .calendar-chip.tag{color:#17121f;font-weight:800}
   .calendar-chip.overdue-chip{background:#7d2939;color:white}
-  .calendar-chip.hangout{background:#245447;color:#e3fff4}
-  .calendar-chip.group-hangout{background:#68451f;color:#fff0d8}
   .calendar-more{font-size:9px;color:var(--muted)}
   .calendar-legend{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
   .weekday-options{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:8px}
@@ -352,7 +352,7 @@
   function rankInfo(points=0){
     let rank=1,remaining=Math.max(0,Number(points)||0);
     while(rank<10){
-      let need=Math.max(3,rank+2);
+      let need=Math.max(3,rank+2)*2;
       if(remaining<need)return{rank,earned:remaining,required:need};
       remaining-=need;
       rank++;
@@ -379,24 +379,14 @@
     let u=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
     let day=u.getUTCDay()||7;
     u.setUTCDate(u.getUTCDate()+4-day);
-    let year=u.getUTCFullYear(),start=new Date(Date.UTC(year,0,1));
-    return `${year}-W${String(Math.ceil((((u-start)/86400000)+1)/7)).padStart(2,'0')}`;
+    let year=u.getUTCFullYear();
+    let week=Math.ceil((((u-Date.UTC(year,0,1))/86400000)+1)/7);
+    return `${year}-W${String(week).padStart(2,'0')}`;
   }
 
-  function isoWeekPeriodForDate(dateString){
-    const [y,m,d]=dateString.split('-').map(Number);
-    const u=new Date(Date.UTC(y,m-1,d));
-    const day=u.getUTCDay()||7;
-    u.setUTCDate(u.getUTCDate()+4-day);
-    const year=u.getUTCFullYear();
-    const start=new Date(Date.UTC(year,0,1));
-    return `${year}-W${String(Math.ceil((((u-start)/86400000)+1)/7)).padStart(2,'0')}`;
-  }
-
-  function isSpecificWeekdayTask(a){
-    return a.recurrence==='Weekly'&&Array.isArray(a.weekdays)&&a.weekdays.length>0;
-  }
-
+  // A Sunday-based key is used for weekly-specific tasks so all selected days
+  // belong to the same completion period. It differs from the generic weekly
+  // period. Ordinary Weekly tasks retain the original period key to preserve progress.
   function sundayWeekPeriod(date=new Date()){
     const start=new Date(date.getFullYear(),date.getMonth(),date.getDate());
     start.setDate(start.getDate()-start.getDay());
@@ -409,6 +399,8 @@
     return 'once';
   }
 
+  // Migrate in-progress weekly-specific tasks from the previous Monday-based key
+  // only when that key represents the current week. This avoids losing this week's work.
   state.tasks.forEach(a=>{
     if(!isSpecificWeekdayTask(a))return;
     const oldWeek=period('Weekly'),newWeek=activityPeriod(a);
@@ -440,9 +432,14 @@
   }
 
   function requiredCompletions(a){
-    return isSpecificWeekdayTask(a)
-      ?a.weekdays.length
-      :(a.multiComplete?Math.max(2,Math.min(30,Number(a.requiredCompletions)||2)):1);
+    if(a.multiComplete&&a.recurrence!=='Weekly'&&Number(a.requiredCompletions)>1)return Math.max(2,Math.min(30,Math.floor(Number(a.requiredCompletions))));
+    if(a.recurrence==='Weekly'&&!isSpecificWeekdayTask(a)&&a.multiComplete&&Number(a.requiredCompletions)>1)return Math.max(2,Math.min(30,Math.floor(Number(a.requiredCompletions))));
+    if(isSpecificWeekdayTask(a))return Math.max(1,a.weekdays.length);
+    return 1;
+  }
+
+  function isSpecificWeekdayTask(a){
+    return a.recurrence==='Weekly'&&Array.isArray(a.weekdays)&&a.weekdays.length>0;
   }
 
   function todayWeekday(){return new Date().getDay();}
@@ -528,7 +525,7 @@
     const existingWeekdays=Array.isArray(a.weekdays)?a.weekdays:[];
     let recurrenceValue=isSpecificWeekdayTask(a)?'Weekly-specific':(a.recurrence||'One-time');
     if(kind==='Mission'&&!['One-time','Deadline'].includes(recurrenceValue))recurrenceValue=a.dueDate?'Deadline':'One-time';
-    const recurrenceOptions=kind==='Task'?[
+    const recurrenceOptions=kind==='Task'?[ 
       {value:'One-time',label:'One-time'},
       {value:'Daily',label:'Daily'},
       {value:'Weekly',label:'Weekly'},
@@ -545,6 +542,11 @@
       </div>
       ${kind==='Task'?weekdayFields(existingWeekdays):''}
       <div id="deadline-field">${field('Deadline date','dueDate',a.dueDate||'','date')}</div>
+      ${kind==='Task'?area('Description (optional)','description',a.description||''):`
+        ${area('Plan (optional)','plan',a.plan||'')}
+        ${area('Description (optional)','description',a.description||'')}
+        ${item&&isDone(a)?area('What happened?','whatHappened',a.whatHappened||''):''}
+      `}
       ${kind==='Task'?`
         <div id="multi-complete-fields" class="weekday-options">
           <label class="membercheck"><input type="checkbox" name="multiComplete" value="yes" ${a.multiComplete?'checked':''}> <span>Require multiple completions</span></label>
@@ -574,6 +576,9 @@
       let requiredCompletions=multiComplete?Math.max(2,Math.min(30,Math.floor(Number(f.get('requiredCompletions')||2)))):1;
       let scheduleChanged=a.recurrence!==recurrence||JSON.stringify((a.weekdays||[]).slice().sort())!==JSON.stringify(weekdays.slice().sort())||a.dueDate!==dueDate||!!a.multiComplete!==multiComplete||Number(a.requiredCompletions||1)!==requiredCompletions;
       let updated={...a,id:a.id||uid(),title,recurrence,weekdays,dueDate,priority:f.get('priority'),multiComplete,requiredCompletions,
+        description:String(f.get('description')||'').trim(),
+        ...(kind==='Mission'?{plan:String(f.get('plan')||'').trim()}:{}),
+        ...(kind==='Mission'&&isDone(a)?{whatHappened:String(f.get('whatHappened')||'').trim()}:{}),
         isCompleted:scheduleChanged?false:!!a.isCompleted,
         lastCompletedPeriod:scheduleChanged?'':(a.lastCompletedPeriod||''),
         lastSkippedPeriod:scheduleChanged?'':(a.lastSkippedPeriod||''),
@@ -638,6 +643,8 @@
       }
     }
 
+    // Persist the final button press before opening the reward dialog. If the
+    // dialog is dismissed, the user can reopen it without repeating completions.
     save();
     render();
 
@@ -646,19 +653,24 @@
       :`${select('Overall XP reward','awardXP',['Yes','No'],'Yes')}<p class="formhint">Choose whether to receive the usual 10 overall XP.</p>`;
     modal(`Complete ${kind}`,`
       <p class="formhint">All required completion buttons have been pressed. Rewards are awarded once for the completed task.</p>
-      ${rewardFields}${trainRewardFields()}
+      ${rewardFields}
+      ${kind==='Mission'?area('What happened? (optional)','whatHappened',''):''}
+      ${trainRewardFields()}
       <p class="formhint">Your selected Train rewards will be added to each corresponding stat.</p>
     `,f=>{
       const xp=kind==='Mission'?Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpReward')||0)))):(f.get('awardXP')==='Yes'?10:0);
       const rewards=readTrainRewards(f);
       if(recurring)a.lastCompletedPeriod=activityPeriod(a);else a.isCompleted=true;
       a.lastSkippedPeriod='';
-      if(kind==='Mission'){a.lastCompletionXP=xp;a.xpEarned=xp;}
+      if(kind==='Mission'){
+        a.lastCompletionXP=xp;
+        a.xpEarned=xp;
+        a.whatHappened=String(f.get('whatHappened')||'').trim();
+      }
       state.xp+=xp;applyTrainRewardsChange({},rewards);a.lastTrainRewards=rewards;
       save();closeModal();render();
     });
   }
-
   function cancelActivityThisTime(id){
     const a=byId(state.tasks,id);
     if(!a||!['Daily','Weekly'].includes(a.recurrence)||isDone(a))return;
@@ -678,12 +690,13 @@
       a.lastSkippedPeriod=activityPeriod(a);
     }
     save();render();
-  }
-
-  function deleteActivity(kind,id){
+  } 
+    function deleteActivity(kind,id){
     if(!confirm(`Delete this ${kind.toLowerCase()}?`))return;
+
     let key=kind==='Task'?'tasks':'missions';
     state[key]=state[key].filter(x=>x.id!==id);
+
     save();
     render();
   }
@@ -738,6 +751,8 @@
             </div>
             <div class="sub small">${kind==='Mission'&&a.lastCompletionXP!=null?`Last completion: ${a.lastCompletionXP} XP`:'Train reward is chosen when completed'}</div>
           </div><div class="activity-actions">
+            ${kind==='Task'&&String(a.description||'').trim()?`<button class="btn tiny secondary" data-open-task-details="yes" data-id="${a.id}">Open Details</button>`:''}
+            ${kind==='Mission'&&(String(a.plan||'').trim()||String(a.description||'').trim())?`<button class="btn tiny secondary" data-open-mission-details="yes" data-id="${a.id}">Open Details</button>`:''}
             <button class="btn tiny secondary" data-edit-activity="${kind}" data-id="${a.id}">Edit</button>
             <button class="btn tiny danger" data-delete-activity="${kind}" data-id="${a.id}">Delete</button>
           </div></div>
@@ -759,8 +774,8 @@
   }
 
   function homePage(){
-    let t=state.tasks.length;
-    let m=state.missions.length;
+    let t=state.tasks.filter(a=>!isDone(a)).length;
+    let m=state.missions.filter(a=>!isDone(a)).length;
     let c=state.confidants.length;
     let g=state.groups.length;
     let level=Math.floor(state.xp/100)+1;
@@ -773,8 +788,8 @@
       <div class="grid">
         <div class="metric"><span>PLAYER LEVEL</span><b>${level}</b><small class="sub">${state.xp%100}/100 XP</small></div>
         <div class="metric"><span>TOTAL XP</span><b>${state.xp}</b><small class="sub">Experience</small></div>
-        <div class="metric"><span>TASKS</span><b>${t}</b><small class="sub">Total</small></div>
-        <div class="metric"><span>MISSIONS</span><b>${m}</b><small class="sub">Total</small></div>
+        <div class="metric"><span>TASKS</span><b>${t}</b><small class="sub">Incomplete</small></div>
+        <div class="metric"><span>MISSIONS</span><b>${m}</b><small class="sub">Incomplete</small></div>
         <div class="metric"><span>CONFIDANTS</span><b>${c}</b><small class="sub">Relationships</small></div>
         <div class="metric"><span>GROUPS</span><b>${g}</b><small class="sub">Group relationships</small></div>
       </div>
@@ -791,9 +806,11 @@
       <div class="panel">
         <h2>MISSION DEADLINES</h2>
         <p class="note">Countdown for your active missions with deadlines.</p>
+
         ${active.length?active.map(a=>{
           let days=daysBetween(todayISO(),a.dueDate);
           let late=days<0;
+
           return `
             <article class="item">
               <div class="topline">
@@ -824,9 +841,11 @@
       ${STATS.map(s=>{
         let p=statInfo(s);
         let raw=state.stats[s]||{level:1,train:0};
+
         return `
           <div class="panel">
             <div class="statline"><b>${s}</b><b>LEVEL ${p.level}</b></div>
+
             ${p.required
               ?`
                 <div class="bar"><i style="width:${Math.min(100,p.earned/p.required*100)}%"></i></div>
@@ -837,6 +856,7 @@
               `
               :'<span class="done small">MAXIMUM LEVEL</span>'
             }
+
             <div class="actions">
               <button class="btn tiny secondary" data-downgrade-stat="${s}" ${Number(raw.train||0)>0?'':'disabled'}>Downgrade Train</button>
             </div>
@@ -855,6 +875,7 @@
 
       ${state.confidants.length?state.confidants.map(c=>{
         let p=rankInfo(c.progressPoints);
+
         return `
           <div class="panel">
             <div class="topline">
@@ -864,11 +885,13 @@
               </div>
               <b>RANK ${p.rank}</b>
             </div>
+
             <div class="bar"><i style="width:${p.required?p.earned/p.required*100:100}%"></i></div>
             <div class="sub small">
               ${p.required?`${p.earned}/${p.required} points`:'MAX RANK'}
               · ${c.hangouts.filter(h=>h.completedAt).length+(c.legacyHangoutsCompleted||0)} completed hangouts
             </div>
+
             <div class="actions">
               <button class="btn tiny" data-open-conf="${c.id}">Open profile</button>
               <button class="btn tiny secondary" data-edit-conf="${c.id}">Edit</button>
@@ -884,8 +907,10 @@
         <div class="actions">
           <button class="btn" data-add-group ${state.confidants.length?'':'disabled'}>+ Create group</button>
         </div>
+
         ${state.groups.length?state.groups.map(g=>{
           let p=rankInfo(g.progressPoints);
+
           return `
             <article class="item">
               <div class="topline"><b>${esc(g.name)}</b><b>RANK ${p.rank}</b></div>
@@ -893,6 +918,7 @@
               <div class="sub small">
                 ${g.members.length} members · ${p.required?`${p.earned}/${p.required} points`:'MAX RANK'}
               </div>
+
               <div class="actions">
                 <button class="btn tiny" data-open-group="${g.id}">Open group</button>
                 <button class="btn tiny secondary" data-edit-group="${g.id}">Edit</button>
@@ -908,6 +934,7 @@
 
   function rankCard(label,points){
     let p=rankInfo(points);
+
     return `
       <div class="panel">
         <div class="statline"><b>${label}</b><b>RANK ${p.rank}/10</b></div>
@@ -922,14 +949,66 @@
     `;
   }
 
-  function hangoutDateText(h){
-    return h.scheduledDate
-      ?`Scheduled: ${dateLabel(h.scheduledDate)}`
-      :'No date scheduled · Edit to assign a date';
+  function personalTaskForm(c,item=null){
+    const task=item||{title:'',recurrence:'One-time',dueDate:'',isCompleted:false};
+    const recurrence=task.recurrence==='Deadline'?'Deadline':'One-time';
+
+    modal(`${item?'Edit':'New'} Confidant Task`, `
+      ${field('Task name','title',task.title||'')}
+      ${select('Frequency','recurrence',[{value:'One-time',label:'One-time'},{value:'Deadline',label:'Deadline'}],recurrence)}
+      <div id="personal-deadline-field">${field('Deadline date','dueDate',task.dueDate||'','date')}</div>
+      <p class="formhint">Deadline tasks can be completed at any time, including before their deadline. The date only affects Calendar placement and overdue indication.</p>
+    `,f=>{
+      const title=String(f.get('title')||'').trim();
+      if(!title)return;
+      const selected=f.get('recurrence');
+      const dueDate=selected==='Deadline'?String(f.get('dueDate')||''):'';
+      if(selected==='Deadline'&&!dueDate){alert('Choose a deadline date.');return;}
+      const updated={...task,id:task.id||uid(),title,recurrence:selected,dueDate};
+      const index=c.tasks.findIndex(x=>x.id===updated.id);
+      if(index<0)c.tasks.push(updated);else c.tasks[index]=updated;
+      save();closeModal();render();
+    });
+
+    const recurrenceSelect=$('select[name="recurrence"]',modalRoot);
+    const deadlineField=$('#personal-deadline-field',modalRoot);
+    const updateDeadline=()=>{if(deadlineField)deadlineField.hidden=recurrenceSelect.value!=='Deadline';};
+    if(recurrenceSelect)recurrenceSelect.addEventListener('change',updateDeadline);
+    updateDeadline();
   }
 
-  function hangoutCanBeCompleted(h){
-    return !!h.scheduledDate&&h.scheduledDate===todayISO()&&!h.completedAt;
+  function completePersonalTask(c,t){
+    if(!c||!t||t.isCompleted)return;
+    modal('Complete Confidant Task', `
+      ${field('Confidant points reward','pointsEarned',0,'number','min="0" max="1000" step="1"')}
+      <p class="formhint">The default reward is 0 points. Completing a personal task also awards 10 overall XP.</p>
+    `,f=>{
+      const points=Math.max(0,Math.min(1000,Math.floor(Number(f.get('pointsEarned')||0))));
+      t.isCompleted=true;
+      t.pointsEarned=points;
+      t.xpEarned=10;
+      c.progressPoints=Math.max(0,Number(c.progressPoints||0))+points;
+      state.xp=Math.max(0,Number(state.xp||0))+10;
+      save();closeModal();render();
+    });
+  }
+
+  function detailsDialog(title,sections){
+    const content=sections.filter(x=>String(x.value||'').trim()).map(x=>`
+      <article class="item">
+        <b>${esc(x.label)}</b>
+        <p class="text-content">${esc(x.value)}</p>
+      </article>
+    `).join('');
+    modalRoot.innerHTML=`
+      <div class="modal">
+        <div class="modalbox" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+          <div class="topline"><h2>${esc(title)}</h2><button type="button" class="btn secondary tiny" data-close-details>Close</button></div>
+          ${content||'<p class="empty">No details have been added.</p>'}
+        </div>
+      </div>
+    `;
+    $('[data-close-details]',modalRoot).onclick=closeModal;
   }
 
   function confProfile(c){
@@ -960,18 +1039,17 @@
           <h3>HANGOUTS</h3>
           <button class="btn tiny" data-add-hangout="${c.id}">+ Plan hangout</button>
         </div>
-        <p class="note">Choose a date for each hangout. It can only be completed on that exact date.</p>
+
+        <p class="note">Create a plan, then record what happened and the points, Train, and XP earned when you complete it.</p>
 
         ${planned.map(h=>`
           <article class="item">
             <b class="text-content">${esc(h.plan)}</b>
-            <div class="sub small">${esc(hangoutDateText(h))}</div>
             <div class="actions">
-              <button class="btn tiny" data-complete-hangout="${c.id}" data-id="${h.id}" ${hangoutCanBeCompleted(h)?'':'disabled'}>Complete hangout</button>
-              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit plan/date</button>
+              <button class="btn tiny" data-complete-hangout="${c.id}" data-id="${h.id}">Complete hangout</button>
+              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit plan</button>
               <button class="btn tiny danger" data-delete-hangout="${c.id}" data-id="${h.id}">Delete</button>
             </div>
-            ${!h.scheduledDate?'<div class="completion-progress">Assign a scheduled date before this hangout can be completed.</div>':h.scheduledDate!==todayISO()?`<div class="completion-progress">Available to complete on ${esc(dateLabel(h.scheduledDate))} only.</div>`:''}
           </article>
         `).join('')||'<p class="empty">No planned hangouts.</p>'}
 
@@ -980,7 +1058,6 @@
         ${completed.map(h=>`
           <article class="item">
             <div class="sub small">${esc(new Date(h.completedAt).toLocaleString())}</div>
-            <div class="sub small">${esc(hangoutDateText(h))}</div>
             <b>PLAN</b>
             <p class="text-content">${esc(h.plan)}</p>
             <b>WHAT HAPPENED</b>
@@ -989,7 +1066,7 @@
             <span class="pill">XP EARNED: ${h.xpEarned||0}</span>
             ${trainSummary(h.trainRewards)?`<div class="pill">TRAIN: ${esc(trainSummary(h.trainRewards))}</div>`:''}
             <div class="actions">
-              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit record/date</button>
+              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit record</button>
               <button class="btn tiny danger" data-delete-hangout="${c.id}" data-id="${h.id}">Delete</button>
             </div>
           </article>
@@ -1001,13 +1078,15 @@
           <h3>PERSONAL TASKS</h3>
           <button class="btn tiny" data-add-personal-task="${c.id}">+ Add</button>
         </div>
+
         ${c.tasks.length?c.tasks.map(t=>`
-          <article class="item">
+          <article class="item ${overdue(t)?'is-overdue':''}">
             <div class="row">
               <input type="checkbox" data-toggle-personal="${c.id}" data-id="${t.id}" ${t.isCompleted?'checked':''}>
               <div class="grow">
                 <span class="${t.isCompleted?'done':''} text-content">${esc(t.title)}</span>
-                ${t.isCompleted?'<div class="small done">Completed · +1 Confidant point · +10 XP</div>':''}
+                ${t.recurrence==='Deadline'&&t.dueDate?`<div class="small ${overdue(t)?'overdue-text':'sub'}">Due ${esc(dateLabel(t.dueDate))}${overdue(t)?' · OVERDUE':''}</div>`:''}
+                ${t.isCompleted?`<div class="small done">Completed · +${Number(t.pointsEarned??1)} Confidant points · +${Number(t.xpEarned??10)} XP</div>`:''}
               </div>
               <button class="btn tiny secondary" data-edit-personal="${c.id}" data-id="${t.id}">Edit</button>
               <button class="btn tiny danger" data-delete-personal="${c.id}" data-id="${t.id}">×</button>
@@ -1040,6 +1119,7 @@
         ${g.members.map(m=>{
           let c=state.confidants.find(x=>x.id===m.confidantID);
           let r=c?rankInfo(c.progressPoints):{rank:'?'};
+
           return `
             <article class="item">
               <b>${esc(c?.name||'Unknown Confidant')} · Rank ${r.rank}</b>
@@ -1054,18 +1134,17 @@
           <h3>GROUP HANGOUTS</h3>
           <button class="btn tiny" data-add-group-hangout="${g.id}">+ Plan group hangout</button>
         </div>
-        <p class="note">Choose a date for each group hangout. It can only be completed on that exact date.</p>
+
+        <p class="note">Each completed hangout can award points to the group, points to every group member, overall XP, and multiple Train rewards.</p>
 
         ${planned.map(h=>`
           <article class="item">
             <b class="text-content">${esc(h.plan)}</b>
-            <div class="sub small">${esc(hangoutDateText(h))}</div>
             <div class="actions">
-              <button class="btn tiny" data-complete-group-hangout="${g.id}" data-id="${h.id}" ${hangoutCanBeCompleted(h)?'':'disabled'}>Complete group hangout</button>
-              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit plan/date</button>
+              <button class="btn tiny" data-complete-group-hangout="${g.id}" data-id="${h.id}">Complete group hangout</button>
+              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit plan</button>
               <button class="btn tiny danger" data-delete-group-hangout="${g.id}" data-id="${h.id}">Delete</button>
             </div>
-            ${!h.scheduledDate?'<div class="completion-progress">Assign a scheduled date before this hangout can be completed.</div>':h.scheduledDate!==todayISO()?`<div class="completion-progress">Available to complete on ${esc(dateLabel(h.scheduledDate))} only.</div>`:''}
           </article>
         `).join('')||'<p class="empty">No planned group hangouts.</p>'}
 
@@ -1074,7 +1153,6 @@
         ${completed.map(h=>`
           <article class="item">
             <div class="sub small">${esc(new Date(h.completedAt).toLocaleString())}</div>
-            <div class="sub small">${esc(hangoutDateText(h))}</div>
             <b>PLAN</b>
             <p class="text-content">${esc(h.plan)}</p>
             <b>WHAT HAPPENED</b>
@@ -1084,7 +1162,7 @@
             <span class="pill">XP EARNED: ${h.xpEarned||0}</span>
             ${trainSummary(h.trainRewards)?`<div class="pill">TRAIN: ${esc(trainSummary(h.trainRewards))}</div>`:''}
             <div class="actions">
-              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit record/date</button>
+              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit record</button>
               <button class="btn tiny danger" data-delete-group-hangout="${g.id}" data-id="${h.id}">Delete</button>
             </div>
           </article>
@@ -1092,7 +1170,8 @@
       </div>
     `;
   }
-    function confidantForm(c){
+
+  function confidantForm(c){
     modal(`${c?'Edit':'New'} Confidant`,`
       ${field("Confidant's name",'name',c?.name||'')}
       ${field('Short description','description',c?.description||'')}
@@ -1134,6 +1213,7 @@
       <label>Members and their group stories</label>
       ${state.confidants.map(c=>{
         let m=(g?.members||[]).find(x=>x.confidantID===c.id);
+
         return `
           <div class="panel" style="padding:10px">
             <div class="membercheck">
@@ -1150,6 +1230,7 @@
     modal(`${g?'Edit':'Create'} Confidant Group`,body,f=>{
       let name=f.get('name').trim();
       let ids=f.getAll('member');
+
       if(!name||!ids.length)return;
 
       let members=ids.map(id=>({
@@ -1165,26 +1246,12 @@
       render();
     });
   }
-
-  function simplePlanForm(title,old,saveFn){
-    modal(title,`
-      ${area('Plan','plan',old?.plan||'')}
-      ${field('Scheduled date','scheduledDate',old?.scheduledDate||'','date','required')}
-      <p class="formhint">The hangout can only be completed on this exact date.</p>
-    `,f=>{
+    function simplePlanForm(title,old,saveFn){
+    modal(title,area('Plan','plan',old?.plan||''),f=>{
       let plan=f.get('plan').trim();
-      let scheduledDate=f.get('scheduledDate');
+      if(!plan)return;
 
-      if(!plan){
-        alert('Enter a plan for this hangout.');
-        return;
-      }
-      if(!scheduledDate){
-        alert('Choose a scheduled date.');
-        return;
-      }
-
-      saveFn(plan,scheduledDate);
+      saveFn(plan);
       closeModal();
       render();
     });
@@ -1208,6 +1275,7 @@
       <p class="formhint">Current overall XP: ${state.xp}.</p>
     `,f=>{
       let amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
+
       if(amount<=0){
         alert('Enter an amount greater than zero.');
         return;
@@ -1219,6 +1287,7 @@
 
       onApply(amount);
       state.xp=Math.max(0,state.xp-xp);
+
       save();
       closeModal();
       render();
@@ -1239,6 +1308,7 @@
       <p class="formhint">Removing XP can also lower your Player Level.</p>
     `,f=>{
       let amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
+
       if(amount<=0){
         alert('Enter an amount greater than zero.');
         return;
@@ -1252,16 +1322,10 @@
   }
 
   function completeHangoutForm(c,h){
-    if(!c||!h||h.completedAt||!h.scheduledDate||h.scheduledDate!==todayISO()){
-      alert('This hangout can only be completed on its scheduled date.');
-      return;
-    }
-
     modal('Complete Hangout',`
       <div class="panel">
         <b>PLAN</b>
         <p class="text-content">${esc(h.plan)}</p>
-        <div class="sub small">Scheduled: ${esc(dateLabel(h.scheduledDate))}</div>
       </div>
       ${area('What happened','what',h.whatHappened||'')}
       ${field('Confidant points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
@@ -1269,26 +1333,26 @@
       ${trainRewardFields(h.trainRewards)}
       <p class="formhint">Enter 0 for any reward you do not want to award.</p>
     `,f=>{
-      if(h.completedAt||!h.scheduledDate||h.scheduledDate!==todayISO()){
-        alert('This hangout can only be completed on its scheduled date.');
-        return;
-      }
-
       let points=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
       let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
       let rewards=readTrainRewards(f);
 
-      c.progressPoints+=points;
-      state.xp+=xp;
+      if(!h.completedAt){
+        c.progressPoints+=points;
+        state.xp+=xp;
+      }else{
+        c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+points);
+        state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
+      }
 
-      const applied=applyTrainRewardsChange({},rewards);
+      const applied=applyTrainRewardsChange(h.trainRewards,rewards);
 
       Object.assign(h,{
         whatHappened:f.get('what').trim(),
         pointsEarned:points,
         xpEarned:xp,
         trainRewards:applied,
-        completedAt:new Date().toISOString()
+        completedAt:h.completedAt||new Date().toISOString()
       });
 
       save();
@@ -1298,18 +1362,12 @@
   }
 
   function completeGroupHangoutForm(g,h){
-    if(!g||!h||h.completedAt||!h.scheduledDate||h.scheduledDate!==todayISO()){
-      alert('This group hangout can only be completed on its scheduled date.');
-      return;
-    }
-
     let names=g.members.map(m=>state.confidants.find(c=>c.id===m.confidantID)?.name||'Unknown').join(', ');
 
     modal('Complete Group Hangout',`
       <div class="panel">
         <b>PLAN</b>
         <p class="text-content">${esc(h.plan)}</p>
-        <div class="sub small">Scheduled: ${esc(dateLabel(h.scheduledDate))}</div>
         <div class="note">Members: ${esc(names)}</div>
       </div>
       ${area('What happened','what',h.whatHappened||'')}
@@ -1321,24 +1379,28 @@
       ${trainRewardFields(h.trainRewards)}
       <p class="note">Group points advance the group's independent rank. Individual points are awarded to every current group member.</p>
     `,f=>{
-      if(h.completedAt||!h.scheduledDate||h.scheduledDate!==todayISO()){
-        alert('This group hangout can only be completed on its scheduled date.');
-        return;
-      }
-
       let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('groupPoints')||0))));
       let ip=Math.max(0,Math.min(500,Math.floor(Number(f.get('individualPoints')||0))));
       let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
       let rewards=readTrainRewards(f);
 
-      g.progressPoints+=gp;
-      g.members.forEach(m=>{
-        let c=state.confidants.find(x=>x.id===m.confidantID);
-        if(c)c.progressPoints+=ip;
-      });
-      state.xp+=xp;
+      if(!h.completedAt){
+        g.progressPoints+=gp;
+        g.members.forEach(m=>{
+          let c=state.confidants.find(x=>x.id===m.confidantID);
+          if(c)c.progressPoints+=ip;
+        });
+        state.xp+=xp;
+      }else{
+        g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);
+        g.members.forEach(m=>{
+          let c=state.confidants.find(x=>x.id===m.confidantID);
+          if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);
+        });
+        state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
+      }
 
-      const applied=applyTrainRewardsChange({},rewards);
+      const applied=applyTrainRewardsChange(h.trainRewards,rewards);
 
       Object.assign(h,{
         whatHappened:f.get('what').trim(),
@@ -1346,7 +1408,7 @@
         individualPointsEarned:ip,
         xpEarned:xp,
         trainRewards:applied,
-        completedAt:new Date().toISOString()
+        completedAt:h.completedAt||new Date().toISOString()
       });
 
       save();
@@ -1356,8 +1418,7 @@
   }
 
   /* CALENDAR */
-
-  function calendarEvents(date){
+    function calendarEvents(date){
     const events=[];
 
     state.tasks.forEach(a=>{
@@ -1368,6 +1429,7 @@
 
     state.tasks.forEach(a=>{
       if(!isSpecificWeekdayTask(a))return;
+
       const weekday=new Date(dateUTC(date)).getUTCDay();
 
       if(a.weekdays.includes(weekday)&&!events.some(e=>e.kind==='Task'&&e.item.id===a.id)){
@@ -1382,50 +1444,11 @@
     });
 
     state.confidants.forEach(c=>{
-      c.hangouts.forEach(h=>{
-        if(h.scheduledDate===date){
-          events.push({
-            kind:'Hangout',
-            item:h,
-            owner:c,
-            weeklyOccurrence:false
-          });
+      (c.tasks||[]).forEach(t=>{
+        if(t.recurrence==='Deadline'&&t.dueDate===date){
+          events.push({kind:'Confidant Task',item:t,confidant:c,weeklyOccurrence:false});
         }
       });
-    });
-
-    state.groups.forEach(g=>{
-      g.hangouts.forEach(h=>{
-        if(h.scheduledDate===date){
-          events.push({
-            kind:'Group Hangout',
-            item:h,
-            owner:g,
-            weeklyOccurrence:false
-          });
-        }
-      });
-    });
-
-    return events;
-  }
-
-  function calendarSelectedEvents(date){
-    const events=calendarEvents(date);
-    const addTask=(a,kind)=>{
-      if(!events.some(e=>e.kind==='Task'&&e.item.id===a.id)){
-        events.push({
-          kind:'Task',
-          item:a,
-          weeklyOccurrence:kind==='Weekly',
-          recurringContext:kind
-        });
-      }
-    };
-
-    state.tasks.forEach(a=>{
-      if(a.recurrence==='Daily')addTask(a,'Daily');
-      else if(a.recurrence==='Weekly'&&!isSpecificWeekdayTask(a))addTask(a,'Weekly');
     });
 
     return events;
@@ -1439,22 +1462,10 @@
     return d.toLocaleDateString(undefined,{month:'long',year:'numeric'});
   }
 
-  function calendarEventTitle(ev){
-    return ev.kind==='Hangout'||ev.kind==='Group Hangout'
-      ?ev.item.plan
-      :ev.item.title;
-  }
-
-  function calendarEventSymbol(ev){
-    if(ev.kind==='Mission')return '◆';
-    if(ev.kind==='Hangout')return '♥';
-    if(ev.kind==='Group Hangout')return '★';
-    return '●';
-  }
-
   function calendarPage(){
     let y=calendarCursor.getFullYear();
     let m=calendarCursor.getMonth();
+
     let monthStart=new Date(y,m,1);
     let startOffset=monthStart.getDay();
     let gridStart=new Date(y,m,1-startOffset);
@@ -1463,7 +1474,9 @@
     for(let i=0;i<42;i++){
       let d=new Date(gridStart);
       d.setDate(d.getDate()+i);
+
       let iso=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+
       let outside=d.getMonth()!==m;
       let events=calendarEvents(iso);
       let tags=tagsOn(iso);
@@ -1478,15 +1491,11 @@
             <span class="calendar-chip tag" style="background:${esc(t.color||'#a78bfa')}">${esc(t.name)}</span>
           `).join('')}
 
-          ${events.slice(0,2).map(ev=>{
-            let typeClass=ev.kind==='Hangout'?'hangout':ev.kind==='Group Hangout'?'group-hangout':'event';
-            let overdueClass=(ev.kind==='Task'||ev.kind==='Mission')&&overdue(ev.item)?'overdue-chip':'';
-            return `
-              <span class="calendar-chip ${typeClass} ${overdueClass}" title="${esc(calendarEventTitle(ev))}">
-                ${calendarEventSymbol(ev)} ${esc(calendarEventTitle(ev))}
-              </span>
-            `;
-          }).join('')}
+          ${events.slice(0,2).map(ev=>`
+            <span class="calendar-chip ${overdue(ev.item)?'overdue-chip':'event'}" title="${esc(ev.item.title)}">
+              ${ev.kind==='Mission'?'◆':ev.kind==='Confidant Task'?'◉':'●'} ${esc(ev.item.title)}
+            </span>
+          `).join('')}
 
           ${(tags.length+events.length>4)?`
             <span class="calendar-more">+${tags.length+events.length-4} more</span>
@@ -1494,66 +1503,6 @@
         </button>
       `;
     }
-
-    const selectedEvents=calendarSelectedEvents(calendarSelectedDate);
-
-    const selectedEventMarkup=selectedEvents.map(ev=>{
-      if(ev.kind==='Hangout'||ev.kind==='Group Hangout'){
-        const group=ev.kind==='Group Hangout';
-        const owner=ev.owner;
-        const completed=!!ev.item.completedAt;
-        return `
-          <article class="item">
-            <b>${group?'Group hangout':'Hangout'}: ${esc(ev.item.plan)}</b>
-            <div class="sub small">
-              ${esc(owner.name)} · ${completed?'Completed':'Scheduled'}
-              ${completed?' · Rewards recorded':''}
-            </div>
-            <div class="actions">
-              <button class="btn tiny secondary" ${group?'data-calendar-open-group':'data-calendar-open-conf'}="${owner.id}">
-                Open ${group?'group':'Confidant'}
-              </button>
-            </div>
-          </article>
-        `;
-      }
-
-      const a=ev.item;
-      const done=isDone(a);
-      const recurring=ev.recurringContext||'';
-      const isDaily=recurring==='Daily';
-      const isGenericWeekly=recurring==='Weekly';
-      const canCompleteDaily=isDaily&&calendarSelectedDate===todayISO()&&!done;
-      const canCompleteWeekly=isGenericWeekly&&isoWeekPeriodForDate(calendarSelectedDate)===period('Weekly')&&!done;
-      const status=done
-        ?'Completed this period'
-        :isDaily
-          ?'Daily task'
-          :isGenericWeekly
-            ?'Weekly task · available any day this week'
-            :ev.weeklyOccurrence
-              ?'Weekly occurrence'
-              :a.dueDate===calendarSelectedDate
-                ?'Deadline'
-                :'Task';
-
-      return `
-        <article class="item">
-          <b>${ev.kind==='Mission'?'Mission':'Task'}: ${esc(a.title)}</b>
-          <div class="sub small">
-            ${a.priority?esc(a.priority)+' priority · ':''}
-            ${esc(status)}
-            ${overdue(a)?' · OVERDUE':''}
-          </div>
-          <div class="actions">
-            ${canCompleteDaily?`<button class="btn tiny" data-complete-activity="Task" data-id="${a.id}">Complete today</button>`:''}
-            ${canCompleteWeekly?`<button class="btn tiny" data-complete-activity="Task" data-id="${a.id}">Complete this week</button>`:''}
-            <button class="btn tiny secondary" data-calendar-event="${ev.kind}" data-id="${a.id}">Open ${ev.kind.toLowerCase()}</button>
-          </div>
-          ${isGenericWeekly&&!done?'<div class="completion-progress">You can complete this task once during the current week, on any day.</div>':''}
-        </article>
-      `;
-    }).join('');
 
     return `
       <div class="topline">
@@ -1571,17 +1520,21 @@
       </div>
 
       <div class="calendar-weekdays">
-        <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div>
-        <div>Thu</div><div>Fri</div><div>Sat</div>
+        <div>Sun</div>
+        <div>Mon</div>
+        <div>Tue</div>
+        <div>Wed</div>
+        <div>Thu</div>
+        <div>Fri</div>
+        <div>Sat</div>
       </div>
 
       <div class="calendar-grid">${cells}</div>
 
       <div class="calendar-legend">
         <span class="pill">● Task / weekly task</span>
+        <span class="pill">◉ Confidant task deadline</span>
         <span class="pill">◆ Mission deadline</span>
-        <span class="pill">♥ Hangout</span>
-        <span class="pill">★ Group hangout</span>
         <span class="pill">Colored label = date tag</span>
       </div>
 
@@ -1605,12 +1558,25 @@
           </article>
         `).join('')||'<p class="empty">No tags on this date.</p>'}
 
-        ${selectedEventMarkup||'<p class="empty">No tasks, missions, or hangouts scheduled for this date.</p>'}
+        ${calendarEvents(calendarSelectedDate).map(ev=>`
+          <article class="item">
+            <b>${ev.kind==='Mission'?'Mission':ev.kind==='Confidant Task'?'Confidant task':'Task'}: ${esc(ev.item.title)}</b>
+            <div class="sub small">
+              ${ev.item.priority?esc(ev.item.priority)+' priority · ':''}
+              ${ev.weeklyOccurrence?'Weekly occurrence':isDone(ev.item)?'Completed':'Deadline'}
+              ${overdue(ev.item)?' · OVERDUE':''}
+            </div>
+            <div class="actions">
+              ${ev.kind==='Confidant Task'
+                ?`<button class="btn tiny secondary" data-calendar-confidant-task="${ev.confidant.id}">Open Confidant</button>`
+                :`<button class="btn tiny secondary" data-calendar-event="${ev.kind}" data-id="${ev.item.id}">Open ${ev.kind.toLowerCase()}</button>`}
+            </div>
+          </article>
+        `).join('')||'<p class="empty">No task or mission deadlines on this date.</p>'}
       </div>
     `;
   }
-
-  function calendarTagForm(tag){
+    function calendarTagForm(tag){
     let t=tag||{
       name:'',
       color:'#a78bfa',
@@ -1633,6 +1599,7 @@
       let end=f.get('endDate');
 
       if(!name||!start||!end)return;
+
       if(start>end){
         alert('The end date must be the same as or later than the start date.');
         return;
@@ -1647,6 +1614,7 @@
       };
 
       let i=state.calendarTags.findIndex(x=>x.id===data.id);
+
       if(i<0)state.calendarTags.push(data);
       else state.calendarTags[i]=data;
 
@@ -1662,6 +1630,7 @@
       <div class="panel">
         <h2>Appearance</h2>
         <p class="note">Choose the main accent color for Phantom Life. Your choice is saved on this device.</p>
+
         <div class="swatches">
           ${Object.entries(THEMES).map(([key,t])=>`
             <button type="button" class="swatch ${state.theme===key?'active':''}" data-theme="${key}">
@@ -1740,7 +1709,8 @@
   function byId(list,id){
     return (list||[]).find(x=>x.id===id);
   }
-    document.addEventListener('click',e=>{
+
+  document.addEventListener('click',e=>{
     let b=e.target.closest('button');
     if(!b)return;
 
@@ -1776,11 +1746,26 @@
       return;
     }
 
+    if(b.dataset.openTaskDetails){
+      const a=byId(state.tasks,b.dataset.id);
+      if(a)detailsDialog(a.title,[{label:'Description',value:a.description||''}]);
+      return;
+    }
+
+    if(b.dataset.openMissionDetails){
+      const a=byId(state.missions,b.dataset.id);
+      if(a)detailsDialog(a.title,[
+        {label:'Plan',value:a.plan||''},
+        {label:'Description',value:a.description||''},
+        {label:'What happened?',value:a.whatHappened||''}
+      ]);
+      return;
+    }
+
     if(b.dataset.completeWeekday){
       completeActivity('Task',b.dataset.id,Number(b.dataset.completeWeekday));
       return;
     }
-
     if(b.dataset.completeStep){
       completeActivity('Task',b.dataset.id,null,Number(b.dataset.completeStep));
       return;
@@ -1820,6 +1805,7 @@
 
     if(b.dataset.downgradeConf){
       let c=byId(state.confidants,b.dataset.downgradeConf);
+
       if(c){
         downgradeForm(`Downgrade ${c.name}`,`${c.name} Confidant points`,c.progressPoints,a=>{
           c.progressPoints=Math.max(0,Number(c.progressPoints||0)-a);
@@ -1830,6 +1816,7 @@
 
     if(b.dataset.downgradeGroup){
       let g=byId(state.groups,b.dataset.downgradeGroup);
+
       if(g){
         downgradeForm(`Downgrade ${g.name}`,`${g.name} group points`,g.progressPoints,a=>{
           g.progressPoints=Math.max(0,Number(g.progressPoints||0)-a);
@@ -1860,7 +1847,6 @@
 
     if(b.dataset.openConf){
       activeConfidant=b.dataset.openConf;
-      activeGroup=null;
       render();
       return;
     }
@@ -1892,7 +1878,6 @@
 
     if(b.dataset.openGroup){
       activeGroup=b.dataset.openGroup;
-      activeConfidant=null;
       render();
       return;
     }
@@ -1905,13 +1890,11 @@
 
     if(b.dataset.addHangout){
       let c=byId(state.confidants,b.dataset.addHangout);
-      if(!c)return;
 
-      simplePlanForm('Plan Hangout',null,(plan,scheduledDate)=>{
+      simplePlanForm('Plan Hangout',null,plan=>{
         c.hangouts.push({
           id:uid(),
           plan,
-          scheduledDate,
           whatHappened:'',
           pointsEarned:0,
           xpEarned:0,
@@ -1926,27 +1909,16 @@
 
     if(b.dataset.editHangout){
       let c=byId(state.confidants,b.dataset.editHangout);
-      if(!c)return;
       let h=byId(c.hangouts,b.dataset.id);
-      if(!h)return;
 
       if(h.completedAt){
         modal('Edit Completed Hangout',`
           ${field('Plan','plan',h.plan)}
-          ${field('Scheduled date','scheduledDate',h.scheduledDate||'','date','required')}
-          ${area('What happened','what',h.whatHappened||'')}
+          ${area('What happened','what',h.whatHappened)}
           ${field('Points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
           ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
           ${trainRewardFields(h.trainRewards)}
-          <p class="formhint">Changing the scheduled date also changes the date on which this completed hangout appears in the Calendar. Its rewards will be retained and adjusted only if you change them above.</p>
         `,f=>{
-          let plan=f.get('plan').trim();
-          let scheduledDate=f.get('scheduledDate');
-          if(!plan||!scheduledDate){
-            alert('Enter a plan and choose a scheduled date.');
-            return;
-          }
-
           let pts=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
           let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
           let rewards=readTrainRewards(f);
@@ -1957,8 +1929,7 @@
           const applied=applyTrainRewardsChange(h.trainRewards,rewards);
 
           Object.assign(h,{
-            plan,
-            scheduledDate,
+            plan:f.get('plan').trim(),
             whatHappened:f.get('what').trim(),
             pointsEarned:pts,
             xpEarned:xp,
@@ -1970,9 +1941,11 @@
           render();
         });
       }else{
-        simplePlanForm('Edit Hangout Plan',h,(plan,scheduledDate)=>{
-          Object.assign(h,{plan,scheduledDate});
+        modal('Edit Hangout Plan',area('Plan','plan',h.plan),f=>{
+          if(f.get('plan').trim())h.plan=f.get('plan').trim();
           save();
+          closeModal();
+          render();
         });
       }
       return;
@@ -1980,18 +1953,12 @@
 
     if(b.dataset.completeHangout){
       let c=byId(state.confidants,b.dataset.completeHangout);
-      let h=c?byId(c.hangouts,b.dataset.id):null;
-      if(!c||!h||h.completedAt||!h.scheduledDate||h.scheduledDate!==todayISO()){
-        alert('This hangout can only be completed on its scheduled date.');
-        return;
-      }
-      completeHangoutForm(c,h);
+      completeHangoutForm(c,byId(c.hangouts,b.dataset.id));
       return;
     }
 
     if(b.dataset.deleteHangout){
       let c=byId(state.confidants,b.dataset.deleteHangout);
-      if(!c)return;
 
       if(confirm('Delete this hangout?')){
         let h=byId(c.hangouts,b.dataset.id);
@@ -2011,45 +1978,20 @@
 
     if(b.dataset.addPersonalTask){
       let c=byId(state.confidants,b.dataset.addPersonalTask);
-      if(!c)return;
-
-      modal('New Personal Task',field('Task name','title'),f=>{
-        let title=f.get('title').trim();
-        if(!title)return;
-        c.tasks.push({id:uid(),title,isCompleted:false});
-        save();
-        closeModal();
-        render();
-      });
+      if(c)personalTaskForm(c);
       return;
     }
 
     if(b.dataset.editPersonal){
       let c=byId(state.confidants,b.dataset.editPersonal);
-      if(!c)return;
-      let t=byId(c.tasks,b.dataset.id);
-      if(!t)return;
-
-      modal('Edit Personal Task',field('Task name','title',t.title),f=>{
-        if(f.get('title').trim())t.title=f.get('title').trim();
-        save();
-        closeModal();
-        render();
-      });
+      let t=c?byId(c.tasks,b.dataset.id):null;
+      if(c&&t)personalTaskForm(c,t);
       return;
     }
 
     if(b.dataset.deletePersonal){
       let c=byId(state.confidants,b.dataset.deletePersonal);
-      if(!c)return;
-      let t=byId(c.tasks,b.dataset.id);
-      if(!t)return;
-
-      if(confirm('Delete this personal task?')){
-        if(t.isCompleted){
-          c.progressPoints=Math.max(0,c.progressPoints-1);
-          state.xp=Math.max(0,state.xp-10);
-        }
+      if(confirm('Delete this personal task? Its previously earned rewards will remain.')){
         c.tasks=c.tasks.filter(x=>x.id!==b.dataset.id);
         save();
         render();
@@ -2059,13 +2001,11 @@
 
     if(b.dataset.addGroupHangout){
       let g=byId(state.groups,b.dataset.addGroupHangout);
-      if(!g)return;
 
-      simplePlanForm('Plan Group Hangout',null,(plan,scheduledDate)=>{
+      simplePlanForm('Plan Group Hangout',null,plan=>{
         g.hangouts.push({
           id:uid(),
           plan,
-          scheduledDate,
           whatHappened:'',
           groupPointsEarned:0,
           individualPointsEarned:0,
@@ -2081,30 +2021,19 @@
 
     if(b.dataset.editGroupHangout){
       let g=byId(state.groups,b.dataset.editGroupHangout);
-      if(!g)return;
       let h=byId(g.hangouts,b.dataset.id);
-      if(!h)return;
 
       if(h.completedAt){
         modal('Edit Completed Group Hangout',`
           ${field('Plan','plan',h.plan)}
-          ${field('Scheduled date','scheduledDate',h.scheduledDate||'','date','required')}
-          ${area('What happened','what',h.whatHappened||'')}
+          ${area('What happened','what',h.whatHappened)}
           <div class="fieldrow">
             ${field('Group points','gp',h.groupPointsEarned||0,'number','min="0" max="500" step="1"')}
             ${field('Points for each member','ip',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
           </div>
           ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
           ${trainRewardFields(h.trainRewards)}
-          <p class="formhint">Changing the scheduled date also changes the date on which this completed group hangout appears in the Calendar. Its rewards will be retained and adjusted only if you change them above.</p>
         `,f=>{
-          let plan=f.get('plan').trim();
-          let scheduledDate=f.get('scheduledDate');
-          if(!plan||!scheduledDate){
-            alert('Enter a plan and choose a scheduled date.');
-            return;
-          }
-
           let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('gp')||0))));
           let ip=Math.max(0,Math.min(500,Math.floor(Number(f.get('ip')||0))));
           let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
@@ -2122,8 +2051,7 @@
           const applied=applyTrainRewardsChange(h.trainRewards,rewards);
 
           Object.assign(h,{
-            plan,
-            scheduledDate,
+            plan:f.get('plan').trim(),
             whatHappened:f.get('what').trim(),
             groupPointsEarned:gp,
             individualPointsEarned:ip,
@@ -2136,9 +2064,11 @@
           render();
         });
       }else{
-        simplePlanForm('Edit Group Hangout Plan',h,(plan,scheduledDate)=>{
-          Object.assign(h,{plan,scheduledDate});
+        modal('Edit Group Hangout Plan',area('Plan','plan',h.plan),f=>{
+          if(f.get('plan').trim())h.plan=f.get('plan').trim();
           save();
+          closeModal();
+          render();
         });
       }
       return;
@@ -2146,18 +2076,12 @@
 
     if(b.dataset.completeGroupHangout){
       let g=byId(state.groups,b.dataset.completeGroupHangout);
-      let h=g?byId(g.hangouts,b.dataset.id):null;
-      if(!g||!h||h.completedAt||!h.scheduledDate||h.scheduledDate!==todayISO()){
-        alert('This group hangout can only be completed on its scheduled date.');
-        return;
-      }
-      completeGroupHangoutForm(g,h);
+      completeGroupHangoutForm(g,byId(g.hangouts,b.dataset.id));
       return;
     }
 
     if(b.dataset.deleteGroupHangout){
       let g=byId(state.groups,b.dataset.deleteGroupHangout);
-      if(!g)return;
       let h=byId(g.hangouts,b.dataset.id);
 
       if(confirm('Delete this group hangout?')){
@@ -2207,31 +2131,22 @@
       return;
     }
 
-    if(b.dataset.calendarEvent){
-      let list=b.dataset.calendarEvent==='Task'?state.tasks:state.missions;
-      let a=byId(list,b.dataset.id);
-      if(a){
-        tab=b.dataset.calendarEvent==='Task'?'tasks':'missions';
-        activeConfidant=null;
-        activeGroup=null;
-        activityForm(b.dataset.calendarEvent,a);
-      }
-      return;
-    }
-
-    if(b.dataset.calendarOpenConf){
-      activeConfidant=b.dataset.calendarOpenConf;
+    if(b.dataset.calendarConfidantTask){
+      activeConfidant=b.dataset.calendarConfidantTask;
       activeGroup=null;
       tab='confidants';
       render();
       return;
     }
 
-    if(b.dataset.calendarOpenGroup){
-      activeGroup=b.dataset.calendarOpenGroup;
-      activeConfidant=null;
-      tab='confidants';
-      render();
+    if(b.dataset.calendarEvent){
+      let list=b.dataset.calendarEvent==='Task'?state.tasks:state.missions;
+      let a=byId(list,b.dataset.id);
+
+      if(a){
+        tab=b.dataset.calendarEvent==='Task'?'tasks':'missions';
+        activityForm(b.dataset.calendarEvent,a);
+      }
       return;
     }
 
@@ -2254,8 +2169,7 @@
       return;
     }
   });
-
-  document.addEventListener('change',e=>{
+    document.addEventListener('change',e=>{
     let x=e.target;
 
     if(x.dataset.togglePersonal){
@@ -2263,17 +2177,19 @@
       let t=c?byId(c.tasks,x.dataset.id):null;
 
       if(t&&!t.isCompleted&&x.checked){
-        t.isCompleted=true;
-        c.progressPoints+=1;
-        state.xp+=10;
+        x.checked=false;
+        completePersonalTask(c,t);
       }else if(t&&t.isCompleted&&!x.checked){
+        const points=Math.max(0,Number(t.pointsEarned??1));
+        const xp=Math.max(0,Number(t.xpEarned??10));
         t.isCompleted=false;
-        c.progressPoints=Math.max(0,c.progressPoints-1);
-        state.xp=Math.max(0,state.xp-10);
+        c.progressPoints=Math.max(0,Number(c.progressPoints||0)-points);
+        state.xp=Math.max(0,Number(state.xp||0)-xp);
+        delete t.pointsEarned;
+        delete t.xpEarned;
+        save();
+        render();
       }
-
-      save();
-      render();
     }
 
     if(x.id==='restore-file'&&x.files?.[0])restoreBackup(x.files[0]);
@@ -2337,6 +2253,7 @@
 
     try{
       let p=JSON.parse(await file.text());
+
       if(p.format!=='phantom-life-encrypted-v1')throw Error('Invalid backup');
 
       let fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
