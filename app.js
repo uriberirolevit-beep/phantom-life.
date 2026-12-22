@@ -671,6 +671,7 @@
       save();closeModal();render();
     });
   }
+
   function cancelActivityThisTime(id){
     const a=byId(state.tasks,id);
     if(!a||!['Daily','Weekly'].includes(a.recurrence)||isDone(a))return;
@@ -690,8 +691,9 @@
       a.lastSkippedPeriod=activityPeriod(a);
     }
     save();render();
-  } 
-    function deleteActivity(kind,id){
+  }
+
+  function deleteActivity(kind,id){
     if(!confirm(`Delete this ${kind.toLowerCase()}?`))return;
 
     let key=kind==='Task'?'tasks':'missions';
@@ -1418,7 +1420,7 @@
   }
 
   /* CALENDAR */
-    function calendarEvents(date){
+  function calendarEvents(date){
     const events=[];
 
     state.tasks.forEach(a=>{
@@ -1576,7 +1578,8 @@
       </div>
     `;
   }
-    function calendarTagForm(tag){
+
+  function calendarTagForm(tag){
     let t=tag||{
       name:'',
       color:'#a78bfa',
@@ -1991,15 +1994,24 @@
 
     if(b.dataset.deletePersonal){
       let c=byId(state.confidants,b.dataset.deletePersonal);
-      if(confirm('Delete this personal task? Its previously earned rewards will remain.')){
+      let t=c?byId(c.tasks,b.dataset.id):null;
+
+      if(c&&t&&confirm('Delete this personal task? Any Confidant points and XP earned from it will be removed.')){
+        if(t.isCompleted){
+          const points=Math.max(0,Number(t.pointsEarned??1));
+          const xp=Math.max(0,Number(t.xpEarned??10));
+
+          c.progressPoints=Math.max(0,Number(c.progressPoints||0)-points);
+          state.xp=Math.max(0,Number(state.xp||0)-xp);
+        }
+
         c.tasks=c.tasks.filter(x=>x.id!==b.dataset.id);
         save();
         render();
       }
       return;
     }
-
-    if(b.dataset.addGroupHangout){
+        if(b.dataset.addGroupHangout){
       let g=byId(state.groups,b.dataset.addGroupHangout);
 
       simplePlanForm('Plan Group Hangout',null,plan=>{
@@ -2169,7 +2181,8 @@
       return;
     }
   });
-    document.addEventListener('change',e=>{
+
+  document.addEventListener('change',e=>{
     let x=e.target;
 
     if(x.dataset.togglePersonal){
