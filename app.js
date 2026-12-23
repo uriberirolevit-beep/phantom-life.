@@ -1,10 +1,14 @@
-/* PHANTOM LIFE — expanded web edition v22 */
+/* PHANTOM LIFE — expanded web edition v23 */
 (() => {
   'use strict';
 
   const KEY = 'phantomLifeDataV1';
   const STATS = ['Knowledge','Guts','Proficiency','Kindness','Charm'];
   const WEEKDAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  const DEADLINE_TYPES = [
+    {value:'OnDate',label:'On the Date'},
+    {value:'UntilDate',label:'Until the Date'}
+  ];
 
   const THEMES = {
     purple:{name:'Purple',light:'#a78bfa',dark:'#7c3aed'},
@@ -42,12 +46,52 @@
   state.missions=Array.isArray(state.missions)?state.missions:[];
   state.calendarTags=Array.isArray(state.calendarTags)?state.calendarTags:[];
 
-  // Missions support only One-time and Deadline schedules. Preserve existing due dates.
+  function normalizeDeadlineType(value){
+    return value==='OnDate'?'OnDate':'UntilDate';
+  }
+
+  function normalizePlanTask(task,parentHasDeadline=false){
+    const t=task&&typeof task==='object'?task:{};
+    const recurrence=parentHasDeadline?'Deadline':(t.recurrence==='Deadline'?'Deadline':'One-time');
+
+    return {
+      ...t,
+      id:t.id||uid(),
+      title:String(t.title||''),
+      recurrence,
+      dueDate:recurrence==='Deadline'?String(t.dueDate||''):'',
+      deadlineType:normalizeDeadlineType(t.deadlineType),
+      multiComplete:!!t.multiComplete,
+      requiredCompletions:t.multiComplete
+        ?Math.max(2,Math.min(30,Math.floor(Number(t.requiredCompletions||2))))
+        :1,
+      isCompleted:!!t.isCompleted,
+      completionSteps:Array.isArray(t.completionSteps)?t.completionSteps:[],
+      completionCount:Array.isArray(t.completionSteps)
+        ?t.completionSteps.length
+        :Math.max(0,Number(t.completionCount||0)),
+      xpEarned:Math.max(0,Number(t.xpEarned||0)),
+      lastTrainRewards:cleanTrainRewards(t.lastTrainRewards)
+    };
+  }
+
+  // Missions support only One-time and Deadline schedules.
+  // Existing deadlines default to "Until the Date" to preserve early completion.
   state.missions.forEach(a=>{
     if(!['','Deadline',undefined,null].includes(a.recurrence)){
       a.recurrence=a.dueDate?'Deadline':'';
       delete a.weekdays;
     }
+  });
+
+  state.tasks.forEach(a=>{
+    if(a.recurrence==='Deadline')a.deadlineType=normalizeDeadlineType(a.deadlineType);
+  });
+
+  state.missions.forEach(a=>{
+    if(a.recurrence==='Deadline')a.deadlineType=normalizeDeadlineType(a.deadlineType);
+    a.planTasks=(Array.isArray(a.planTasks)?a.planTasks:[])
+      .map(t=>normalizePlanTask(t,a.recurrence==='Deadline'));
   });
 
   state.confidants=Array.isArray(state.confidants)?state.confidants.map(c=>({
@@ -74,7 +118,6 @@
   state.confidants.forEach(c=>c.hangouts.forEach(h=>{
     h.xpEarned=Math.max(0,Number(h.xpEarned||0));
     h.trainRewards=cleanTrainRewards(h.trainRewards);
-    // Old hangouts without dates remain usable. New hangouts receive a date.
     if(typeof h.dueDate!=='string')h.dueDate='';
   }));
 
@@ -112,6 +155,35 @@
 
   function daysBetween(a,b){
     return Math.round((dateUTC(b)-dateUTC(a))/86400000);
+  }
+
+  function canCompleteDeadline(a){
+    if(!a||a.recurrence!=='Deadline')return true;
+
+    // Legacy deadline records without dates remain usable.
+    if(!a.dueDate)return true;
+
+    const today=todayISO();
+    const rule=normalizeDeadlineType(a.deadlineType);
+
+    if(rule==='OnDate')return today===a.dueDate;
+    return today<=a.dueDate;
+  }
+
+  function deadlineRestrictionText(a){
+    if(!a||a.recurrence!=='Deadline'||!a.dueDate)return '';
+
+    const today=todayISO();
+    const rule=normalizeDeadlineType(a.deadlineType);
+
+    if(rule==='OnDate'){
+      if(today<a.dueDate)return `Available only on ${dateLabel(a.dueDate)}.`;
+      if(today>a.dueDate)return `The completion date (${dateLabel(a.dueDate)}) has passed.`;
+      return 'This item can only be completed today.';
+    }
+
+    if(today>a.dueDate)return `The deadline (${dateLabel(a.dueDate)}) has passed.`;
+    return `Can be completed any time up to ${dateLabel(a.dueDate)}.`;
   }
 
   function overdue(a){
@@ -304,6 +376,15 @@
   .train-reward-row{display:grid;grid-template-columns:1fr minmax(90px,130px);align-items:center;gap:12px;padding:6px 0;border-top:1px solid var(--line)}
   .train-check{display:flex;align-items:center;gap:9px;margin:0;color:white}
   .train-amount input{padding:8px}
+  .mission-plan-task{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
+  .mission-plan-task>[hidden]{display:none!important}
+  .mission-plan-task .fieldrow{margin-top:4px}
+  .mission-plan-task .plan-task-deadline-fields[hidden]{display:none}
+  .plan-task-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .plan-task-heading b{font-size:13px}
+  .plan-task-list{margin-top:10px}
+  .plan-task-controls{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+  .deadline-rule{font-size:11px;color:var(--muted);margin-top:5px}
   @media(max-width:480px){
     #pl-app{padding-left:11px;padding-right:11px}
     .activity-main{display:block}
@@ -503,15 +584,77 @@
     `;
   }
 
+  function deadlineTypeField(value='UntilDate'){
+    return select('Deadline rule','deadlineType',DEADLINE_TYPES,normalizeDeadlineType(value));
+  }
+
+  function planTaskEditorMarkup(task,index,parentHasDeadline){
+    const t=task||{};
+    const recurrence=parentHasDeadline?'Deadline':(t.recurrence==='Deadline'?'Deadline':'One-time');
+
+    return `
+      <div class="mission-plan-task" data-plan-task-id="${esc(t.id||'')}">
+        <div class="plan-task-heading">
+          <b>Plan task ${index+1}</b>
+          <button type="button" class="btn tiny danger" data-remove-plan-task-row="${index}">Remove</button>
+        </div>
+        ${field('Plan task name','planTaskTitle',t.title||'')}
+        ${parentHasDeadline
+          ?`<div class="deadline-rule">Deadline (required because the parent mission has a deadline)</div><input type="hidden" name="planTaskRecurrence" value="Deadline">`
+          :select('Plan task type','planTaskRecurrence',[{value:'One-time',label:'One-time'},{value:'Deadline',label:'Deadline'}],recurrence)}
+        <div class="plan-task-deadline-fields" ${recurrence==='Deadline'?'':'hidden'}>
+          ${field('Plan task due date','planTaskDueDate',t.dueDate||'','date')}
+          ${select('Deadline rule','planTaskDeadlineType',DEADLINE_TYPES,normalizeDeadlineType(t.deadlineType))}
+        </div>
+        <div class="weekday-options">
+          <label class="membercheck">
+            <input type="checkbox" name="planTaskMultiComplete" value="yes" ${t.multiComplete?'checked':''}>
+            <span>Require multiple completions</span>
+          </label>
+          <div class="plan-task-count-wrap">
+            ${field('Number of completions','planTaskRequiredCompletions',t.requiredCompletions||2,'number','min="2" max="30" step="1"')}
+          </div>
+          <p class="formhint">The plan task is completed after all required completion buttons have been pressed.</p>
+        </div>
+      </div>
+    `;
+  }
+
+  function collectPlanTaskEditor(root,parentHasDeadline){
+    return Array.from(root.querySelectorAll('.mission-plan-task')).map(el=>{
+      const get=name=>el.querySelector(`[name="${name}"]`);
+      const title=String(get('planTaskTitle')?.value||'').trim();
+      const recurrence=parentHasDeadline
+        ?'Deadline'
+        :(get('planTaskRecurrence')?.value==='Deadline'?'Deadline':'One-time');
+      const multiComplete=get('planTaskMultiComplete')?.checked||false;
+      const requiredCompletions=multiComplete
+        ?Math.max(2,Math.min(30,Math.floor(Number(get('planTaskRequiredCompletions')?.value||2))))
+        :1;
+
+      return {
+        id:el.dataset.planTaskId||uid(),
+        title,
+        recurrence,
+        dueDate:recurrence==='Deadline'?String(get('planTaskDueDate')?.value||''):'',
+        deadlineType:normalizeDeadlineType(get('planTaskDeadlineType')?.value),
+        multiComplete,
+        requiredCompletions
+      };
+    }).filter(t=>t.title);
+  }
+
   function activityForm(kind,item){
     let a=item||{
-      title:'',recurrence:kind==='Task'?'Daily':'One-time',dueDate:'',priority:'Medium',
-      isCompleted:false,lastCompletedPeriod:'',weekdays:[],multiComplete:false,requiredCompletions:2
+      title:'',recurrence:kind==='Task'?'Daily':'One-time',dueDate:'',deadlineType:'UntilDate',priority:'Medium',
+      isCompleted:false,lastCompletedPeriod:'',weekdays:[],multiComplete:false,requiredCompletions:2,
+      planTasks:[]
     };
 
     const existingWeekdays=Array.isArray(a.weekdays)?a.weekdays:[];
     let recurrenceValue=isSpecificWeekdayTask(a)?'Weekly-specific':(a.recurrence||'One-time');
     if(kind==='Mission'&&!['One-time','Deadline'].includes(recurrenceValue))recurrenceValue=a.dueDate?'Deadline':'One-time';
+
     const recurrenceOptions=kind==='Task'?[
       {value:'One-time',label:'One-time'},
       {value:'Daily',label:'Daily'},
@@ -521,6 +664,8 @@
       ...(!item?[{value:'Completed',label:'Completed'}]:[])
     ]:[{value:'One-time',label:'One-time'},{value:'Deadline',label:'Deadline'}];
 
+    let readPlanTaskEditor=()=>[];
+
     modal(`${item?'Edit':'New'} ${kind}`,`
       ${field('Name','title',a.title)}
       <div class="fieldrow">
@@ -528,11 +673,21 @@
         ${select('Priority','priority',['Low','Medium','High'],a.priority||'Medium')}
       </div>
       ${kind==='Task'?weekdayFields(existingWeekdays):''}
-      <div id="deadline-field">${field('Deadline date','dueDate',a.dueDate||'','date')}</div>
+      <div id="deadline-field">
+        ${field('Deadline date','dueDate',a.dueDate||'','date')}
+        ${deadlineTypeField(a.deadlineType||'UntilDate')}
+      </div>
       ${kind==='Task'?area('Description (optional)','description',a.description||''):`
         ${area('Plan (optional)','plan',a.plan||'')}
         ${area('Description (optional)','description',a.description||'')}
         ${item&&isDone(a)?area('What happened?','whatHappened',a.whatHappened||''):''}
+        <div class="panel">
+          <div class="topline">
+            <div><b>MISSION PLAN TASKS</b><p class="formhint">Add smaller tasks that belong to this mission. Every deadline plan task has its own due date.</p></div>
+            <button type="button" class="btn tiny" id="add-mission-plan-task">+ Add plan task</button>
+          </div>
+          <div id="mission-plan-task-list" class="plan-task-list"></div>
+        </div>
       `}
       ${kind==='Task'?`
         <div id="multi-complete-fields" class="weekday-options">
@@ -550,22 +705,85 @@
     `,f=>{
       let title=(f.get('title')||'').trim();
       if(!title)return;
+
       let selected=f.get('recurrence');
       const completedImmediately=kind==='Task'&&!item&&selected==='Completed';
       const newSpecific=kind==='Task'&&selected==='Weekly-specific';
       let recurrence=selected==='One-time'||selected==='Completed'?'':newSpecific?'Weekly':selected;
       let weekdays=newSpecific?f.getAll('weekday').map(Number).filter(n=>Number.isInteger(n)&&n>=0&&n<=6):[];
+
       if(newSpecific&&!weekdays.length){alert('Select at least one weekday for this weekly task.');return;}
+
       let dueDate=f.get('dueDate')||'';
       if(selected==='Deadline'&&!dueDate){alert('Choose a deadline date.');return;}
       if(a.recurrence==='Deadline'&&selected!=='Deadline')dueDate='';
+
+      const deadlineType=normalizeDeadlineType(f.get('deadlineType'));
       let multiComplete=kind==='Task'&&f.get('multiComplete')==='yes'&&!newSpecific;
-      let requiredCompletions=multiComplete?Math.max(2,Math.min(30,Math.floor(Number(f.get('requiredCompletions')||2)))):1;
-      let scheduleChanged=a.recurrence!==recurrence||JSON.stringify((a.weekdays||[]).slice().sort())!==JSON.stringify(weekdays.slice().sort())||a.dueDate!==dueDate||!!a.multiComplete!==multiComplete||Number(a.requiredCompletions||1)!==requiredCompletions;
-      let updated={...a,id:a.id||uid(),title,recurrence,weekdays,dueDate,priority:f.get('priority'),multiComplete,requiredCompletions,
+      let requiredCompletions=multiComplete
+        ?Math.max(2,Math.min(30,Math.floor(Number(f.get('requiredCompletions')||2))))
+        :1;
+
+      let scheduleChanged=
+        a.recurrence!==recurrence||
+        JSON.stringify((a.weekdays||[]).slice().sort())!==JSON.stringify(weekdays.slice().sort())||
+        a.dueDate!==dueDate||
+        (recurrence==='Deadline'&&normalizeDeadlineType(a.deadlineType)!==deadlineType)||
+        !!a.multiComplete!==multiComplete||
+        Number(a.requiredCompletions||1)!==requiredCompletions;
+
+      let planTasks=[];
+      if(kind==='Mission'){
+        planTasks=readPlanTaskEditor();
+        for(const t of planTasks){
+          if(t.recurrence==='Deadline'&&!t.dueDate){
+            alert(`Choose an independent due date for plan task "${t.title}".`);
+            return;
+          }
+        }
+
+        planTasks=planTasks.map(t=>{
+          const previous=byId(a.planTasks,t.id);
+          const changed=!previous||
+            previous.recurrence!==t.recurrence||
+            previous.dueDate!==t.dueDate||
+            normalizeDeadlineType(previous.deadlineType)!==t.deadlineType||
+            !!previous.multiComplete!==t.multiComplete||
+            Number(previous.requiredCompletions||1)!==t.requiredCompletions;
+
+          return {
+            ...(previous||{}),
+            ...t,
+            isCompleted:changed?false:!!previous.isCompleted,
+            completionPeriod:changed?'':(previous.completionPeriod||''),
+            completionCount:changed?0:Number(previous.completionCount||0),
+            completionSteps:changed?[]:(Array.isArray(previous.completionSteps)?previous.completionSteps:[]),
+            completedWeekdays:changed?[]:(Array.isArray(previous.completedWeekdays)?previous.completedWeekdays:[]),
+            xpEarned:Math.max(0,Number(previous.xpEarned||0)),
+            lastTrainRewards:cleanTrainRewards(previous.lastTrainRewards)
+          };
+        });
+      }
+
+      let updated={
+        ...a,
+        id:a.id||uid(),
+        title,
+        recurrence,
+        weekdays,
+        dueDate,
+        deadlineType,
+        priority:f.get('priority'),
+        multiComplete,
+        requiredCompletions,
         description:String(f.get('description')||'').trim(),
-        ...(kind==='Mission'?{plan:String(f.get('plan')||'').trim()}:{}),
-        ...(kind==='Mission'&&isDone(a)?{whatHappened:String(f.get('whatHappened')||'').trim()}:{}),
+        ...(kind==='Mission'?{
+          plan:String(f.get('plan')||'').trim(),
+          planTasks
+        }:{}),
+        ...(kind==='Mission'&&isDone(a)?{
+          whatHappened:String(f.get('whatHappened')||'').trim()
+        }:{}),
         isCompleted:scheduleChanged?false:!!a.isCompleted,
         lastCompletedPeriod:scheduleChanged?'':(a.lastCompletedPeriod||''),
         lastSkippedPeriod:scheduleChanged?'':(a.lastSkippedPeriod||''),
@@ -575,13 +793,25 @@
         completionSteps:scheduleChanged?[]:(Array.isArray(a.completionSteps)?a.completionSteps:[]),
         completedWeekdays:scheduleChanged?[]:(Array.isArray(a.completedWeekdays)?a.completedWeekdays:[])
       };
+
       if(completedImmediately){
-        updated.recurrence='';updated.weekdays=[];updated.isCompleted=false;updated.lastCompletedPeriod='';updated.lastSkippedPeriod='';updated.skippedDates=[];updated.multiComplete=false;updated.requiredCompletions=1;
+        updated.recurrence='';
+        updated.weekdays=[];
+        updated.isCompleted=false;
+        updated.lastCompletedPeriod='';
+        updated.lastSkippedPeriod='';
+        updated.skippedDates=[];
+        updated.multiComplete=false;
+        updated.requiredCompletions=1;
       }
-      delete updated.trainStat;delete updated.trainReward;
+
+      delete updated.trainStat;
+      delete updated.trainReward;
+
       let list=kind==='Task'?state.tasks:state.missions;
       let i=list.findIndex(x=>x.id===updated.id);
       if(i<0)list.push(updated);else list[i]=updated;
+
       save();closeModal();render();
       if(completedImmediately)completeActivity('Task',updated.id);
     });
@@ -591,13 +821,84 @@
     const deadlineField=$('#deadline-field',modalRoot);
     const multiFields=$('#multi-complete-fields',modalRoot);
     const multiToggle=$('input[name="multiComplete"]',modalRoot);
+    const planTaskHost=$('#mission-plan-task-list',modalRoot);
+
+    let planTaskDrafts=(a.planTasks||[]).map(t=>({...t}));
+
+    const readCurrentPlanTasks=()=>{
+      if(!planTaskHost)return [];
+      return collectPlanTaskEditor(planTaskHost,recurrenceSelect?.value==='Deadline');
+    };
+
+    const renderPlanTaskEditor=()=>{
+      if(!planTaskHost)return;
+      const parentHasDeadline=recurrenceSelect?.value==='Deadline';
+      planTaskHost.innerHTML=planTaskDrafts.map((t,i)=>planTaskEditorMarkup(t,i,parentHasDeadline)).join('')
+        ||'<p class="empty">No plan tasks added yet.</p>';
+
+      planTaskHost.querySelectorAll('[data-remove-plan-task-row]').forEach(button=>{
+        button.addEventListener('click',()=>{
+          planTaskDrafts=readCurrentPlanTasks();
+          planTaskDrafts.splice(Number(button.dataset.removePlanTaskRow),1);
+          renderPlanTaskEditor();
+        });
+      });
+
+      planTaskHost.querySelectorAll('.mission-plan-task').forEach(card=>{
+        const type=card.querySelector('[name="planTaskRecurrence"]');
+        const deadlineFields=card.querySelector('.plan-task-deadline-fields');
+        const multi=card.querySelector('[name="planTaskMultiComplete"]');
+        const count=card.querySelector('.plan-task-count-wrap input');
+
+        const sync=()=>{
+          if(deadlineFields)deadlineFields.hidden=type?.value!=='Deadline';
+          if(count)count.disabled=!multi?.checked;
+        };
+
+        type?.addEventListener('change',sync);
+        multi?.addEventListener('change',sync);
+        sync();
+      });
+    };
+
+    if(planTaskHost){
+      $('#add-mission-plan-task',modalRoot).onclick=()=>{
+        planTaskDrafts=readCurrentPlanTasks();
+        planTaskDrafts.push({
+          id:uid(),title:'',
+          recurrence:recurrenceSelect?.value==='Deadline'?'Deadline':'One-time',
+          dueDate:'',deadlineType:'UntilDate',
+          multiComplete:false,requiredCompletions:2
+        });
+        renderPlanTaskEditor();
+      };
+
+      readPlanTaskEditor=readCurrentPlanTasks;
+      renderPlanTaskEditor();
+    }
+
     const updateFields=()=>{
       if(weekdayBox)weekdayBox.hidden=recurrenceSelect.value!=='Weekly-specific';
       if(deadlineField)deadlineField.hidden=recurrenceSelect.value!=='Deadline';
       if(multiFields)multiFields.hidden=recurrenceSelect.value==='Weekly-specific'||recurrenceSelect.value==='Completed';
-      if(multiToggle&&multiFields){const count=$('input[name="requiredCompletions"]',multiFields);if(count)count.disabled=!multiToggle.checked;}
+
+      if(multiToggle&&multiFields){
+        const count=$('input[name="requiredCompletions"]',multiFields);
+        if(count)count.disabled=!multiToggle.checked;
+      }
     };
-    if(recurrenceSelect)recurrenceSelect.addEventListener('change',updateFields);
+
+    if(recurrenceSelect)recurrenceSelect.addEventListener('change',()=>{
+      if(planTaskHost){
+        planTaskDrafts=readCurrentPlanTasks();
+        if(recurrenceSelect.value==='Deadline'){
+          planTaskDrafts=planTaskDrafts.map(t=>({...t,recurrence:'Deadline'}));
+        }
+        renderPlanTaskEditor();
+      }
+      updateFields();
+    });
+
     if(multiToggle)multiToggle.addEventListener('change',updateFields);
     updateFields();
   }
@@ -606,6 +907,11 @@
     let list=kind==='Task'?state.tasks:state.missions;
     let a=list.find(x=>x.id===id);
     if(!a||isDone(a))return;
+
+    if(a.recurrence==='Deadline'&&!canCompleteDeadline(a)){
+      alert(deadlineRestrictionText(a));
+      return;
+    }
 
     const recurring=a.recurrence==='Daily'||a.recurrence==='Weekly';
     const specific=kind==='Task'&&isSpecificWeekdayTask(a);
@@ -636,23 +942,32 @@
     let rewardFields=kind==='Mission'
       ?`${field('Overall XP reward','xpReward',0,'number','min="0" max="1000" step="1"')}<p class="formhint">Choose how much overall XP this mission earns. Enter 0 for no overall XP.</p>`
       :`${select('Overall XP reward','awardXP',['Yes','No'],'Yes')}<p class="formhint">Choose whether to receive the usual 10 overall XP.</p>`;
+
     modal(`Complete ${kind}`,`
-      <p class="formhint">All required completion buttons have been pressed. Rewards are awarded once for the completed task.</p>
+      <p class="formhint">All required completion buttons have been pressed. Rewards are awarded once for the completed activity.</p>
       ${rewardFields}
       ${kind==='Mission'?area('What happened? (optional)','whatHappened',''):''}
       ${trainRewardFields()}
       <p class="formhint">Your selected Train rewards will be added to each corresponding stat.</p>
     `,f=>{
-      const xp=kind==='Mission'?Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpReward')||0)))):(f.get('awardXP')==='Yes'?10:0);
+      const xp=kind==='Mission'
+        ?Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpReward')||0))))
+        :(f.get('awardXP')==='Yes'?10:0);
+
       const rewards=readTrainRewards(f);
       if(recurring)a.lastCompletedPeriod=activityPeriod(a);else a.isCompleted=true;
       a.lastSkippedPeriod='';
+
       if(kind==='Mission'){
         a.lastCompletionXP=xp;
         a.xpEarned=xp;
         a.whatHappened=String(f.get('whatHappened')||'').trim();
       }
-      state.xp+=xp;applyTrainRewardsChange({},rewards);a.lastTrainRewards=rewards;
+
+      state.xp+=xp;
+      applyTrainRewardsChange({},rewards);
+      a.lastTrainRewards=rewards;
+
       save();closeModal();render();
     });
   }
@@ -660,21 +975,26 @@
   function cancelActivityThisTime(id){
     const a=byId(state.tasks,id);
     if(!a||!['Daily','Weekly'].includes(a.recurrence)||isDone(a))return;
+
     const specific=isSpecificWeekdayTask(a);
     if(specific){
       const progress=taskProgress(a);
       if(!a.weekdays.includes(todayWeekday())||progress.weekdays.includes(todayWeekday())||todayWasSkipped(a))return;
     }
+
     const message=specific
       ?`Cancel today's occurrence of "${a.title}"? It will remain scheduled for its other selected weekdays.`
       :`Cancel "${a.title}" for this ${a.recurrence.toLowerCase()} period? It will be available again in the next period.`;
+
     if(!confirm(message))return;
+
     if(specific){
       a.skippedDates=Array.isArray(a.skippedDates)?a.skippedDates:[];
       if(!a.skippedDates.includes(todayISO()))a.skippedDates.push(todayISO());
     }else{
       a.lastSkippedPeriod=activityPeriod(a);
     }
+
     save();render();
   }
 
@@ -688,8 +1008,248 @@
     render();
   }
 
+  function planTaskCompletionControls(mission,task){
+    const done=isDone(task);
+    const progress=taskProgress(task);
+    const required=requiredCompletions(task);
+    const canComplete=canCompleteDeadline(task);
+    let controls='';
+
+    if(done){
+      controls=`<span class="done small">✓ Completed · +${Number(task.xpEarned||0)} XP</span>`;
+    }else if(required>1&&progress.steps.length>=required){
+      controls=`<button class="btn tiny" data-complete-plan-task="${mission.id}" data-task-id="${task.id}" ${canComplete?'':'disabled'}>Finish and claim rewards</button>`;
+    }else if(required>1){
+      controls=Array.from({length:required},(_,step)=>`
+        <button class="btn tiny ${progress.steps.includes(step)?'secondary':''}"
+          data-complete-plan-step="${step}"
+          data-mission-id="${mission.id}"
+          data-task-id="${task.id}"
+          ${progress.steps.includes(step)||!canComplete?'disabled':''}>
+          ${progress.steps.includes(step)?'✓ ':''}Completion ${step+1}
+        </button>
+      `).join('');
+      controls+=`<div class="completion-progress">${progress.steps.length} / ${required} completions.</div>`;
+    }else{
+      controls=`<button class="btn tiny" data-complete-plan-task="${mission.id}" data-task-id="${task.id}" ${canComplete?'':'disabled'}>Complete plan task</button>`;
+    }
+
+    if(!done&&!canComplete){
+      controls+=`<div class="completion-progress">${esc(deadlineRestrictionText(task))}</div>`;
+    }
+
+    return controls;
+  }
+
+  function missionDetailsDialog(mission){
+    if(!mission)return;
+
+    const planTasks=Array.isArray(mission.planTasks)?mission.planTasks:[];
+    const content=[
+      {label:'Plan',value:mission.plan||''},
+      {label:'Description',value:mission.description||''},
+      {label:'What happened?',value:mission.whatHappened||''}
+    ].filter(x=>String(x.value||'').trim()).map(x=>`
+      <article class="item"><b>${esc(x.label)}</b><p class="text-content">${esc(x.value)}</p></article>
+    `).join('');
+
+    modalRoot.innerHTML=`
+      <div class="modal">
+        <div class="modalbox" role="dialog" aria-modal="true" aria-label="${esc(mission.title)}">
+          <div class="topline">
+            <h2>${esc(mission.title)}</h2>
+            <button type="button" class="btn secondary tiny" data-close-details>Close</button>
+          </div>
+          ${content||'<p class="empty">No mission notes have been added.</p>'}
+          <div class="topline" style="margin-top:16px">
+            <div><h3>Mission Plan Tasks</h3><p class="note">These tasks are tracked separately from the mission itself.</p></div>
+            <button type="button" class="btn tiny" data-add-mission-plan-task="${mission.id}">+ Add plan task</button>
+          </div>
+          ${planTasks.length?planTasks.map(task=>{
+            const done=isDone(task);
+            const deadline=task.recurrence==='Deadline';
+            return `
+              <article class="mission-plan-task ${done?'completed':''}">
+                <div class="plan-task-heading">
+                  <b>${esc(task.title)}</b>
+                  <span class="pill">${done?'Completed':deadline?'Deadline':'One-time'}</span>
+                </div>
+                <div class="deadline-rule">
+                  ${deadline?`Due ${esc(dateLabel(task.dueDate))} · ${normalizeDeadlineType(task.deadlineType)==='OnDate'?'On the Date':'Until the Date'}`:'One-time plan task'}
+                  ${deadline&&overdue(task)?' · OVERDUE':''}
+                </div>
+                ${planTaskCompletionControls(mission,task)}
+                <div class="actions">
+                  <button type="button" class="btn tiny secondary" data-edit-mission-plan-task="${mission.id}" data-task-id="${task.id}">Edit</button>
+                  <button type="button" class="btn tiny danger" data-delete-mission-plan-task="${mission.id}" data-task-id="${task.id}">Delete</button>
+                </div>
+              </article>
+            `;
+          }).join(''):'<p class="empty">No plan tasks have been added to this mission.</p>'}
+        </div>
+      </div>
+    `;
+
+    $('[data-close-details]',modalRoot).onclick=closeModal;
+  }
+
+  function completePlanTask(missionId,taskId,stepIndex=null){
+    const mission=byId(state.missions,missionId);
+    const task=mission?byId(mission.planTasks,taskId):null;
+
+    if(!mission||!task||isDone(task))return;
+
+    if(task.recurrence==='Deadline'&&!canCompleteDeadline(task)){
+      alert(deadlineRestrictionText(task));
+      return;
+    }
+
+    const progress=taskProgress(task);
+    const required=requiredCompletions(task);
+
+    if(required>1&&progress.steps.length<required){
+      if(stepIndex==null||stepIndex<0||stepIndex>=required)return;
+
+      if(!progress.steps.includes(stepIndex))progress.steps.push(stepIndex);
+      task.completionSteps=progress.steps;
+      task.completionCount=progress.steps.length;
+
+      save();
+      missionDetailsDialog(mission);
+      return;
+    }
+
+    if(required>1&&progress.steps.length<required)return;
+
+    modal('Complete Mission Plan Task',`
+      <p class="formhint">The required completion buttons have been pressed. Rewards are awarded once for this plan task.</p>
+      ${select('Overall XP reward','awardXP',['Yes','No'],'Yes')}
+      <p class="formhint">Choose whether to receive the usual 10 overall XP.</p>
+      ${trainRewardFields()}
+    `,f=>{
+      const xp=f.get('awardXP')==='Yes'?10:0;
+      const rewards=readTrainRewards(f);
+
+      task.isCompleted=true;
+      task.xpEarned=xp;
+      task.lastTrainRewards=applyTrainRewardsChange({},rewards);
+      state.xp+=xp;
+
+      save();closeModal();render();
+    });
+  }
+
+  function missionPlanTaskForm(mission,task=null){
+    if(!mission)return;
+
+    const parentHasDeadline=mission.recurrence==='Deadline';
+    const t=task||{
+      id:uid(),title:'',
+      recurrence:parentHasDeadline?'Deadline':'One-time',
+      dueDate:'',deadlineType:'UntilDate',
+      multiComplete:false,requiredCompletions:2,
+      isCompleted:false,completionSteps:[],completionCount:0,
+      xpEarned:0,lastTrainRewards:{}
+    };
+
+    const recurrence=parentHasDeadline?'Deadline':(t.recurrence==='Deadline'?'Deadline':'One-time');
+
+    modal(`${task?'Edit':'Add'} Mission Plan Task`,`
+      ${field('Plan task name','title',t.title||'')}
+      ${parentHasDeadline
+        ?'<p class="formhint">This mission has a deadline, so its plan tasks must also have deadlines.</p>'
+        :select('Plan task type','recurrence',[{value:'One-time',label:'One-time'},{value:'Deadline',label:'Deadline'}],recurrence)}
+      <div id="plan-task-deadline-field" ${recurrence==='Deadline'?'':'hidden'}>
+        ${field('Independent due date','dueDate',t.dueDate||'','date')}
+        ${deadlineTypeField(t.deadlineType||'UntilDate')}
+      </div>
+      <div class="weekday-options">
+        <label class="membercheck">
+          <input type="checkbox" name="multiComplete" value="yes" ${t.multiComplete?'checked':''}>
+          <span>Require multiple completions</span>
+        </label>
+        ${field('Number of completions','requiredCompletions',t.requiredCompletions||2,'number','min="2" max="30" step="1"')}
+        <p class="formhint">Each required completion gets its own button in Mission Open Details.</p>
+      </div>
+    `,f=>{
+      const title=String(f.get('title')||'').trim();
+      if(!title)return;
+
+      const selected=parentHasDeadline?'Deadline':(f.get('recurrence')==='Deadline'?'Deadline':'One-time');
+      const dueDate=selected==='Deadline'?String(f.get('dueDate')||''):'';
+
+      if(selected==='Deadline'&&!dueDate){
+        alert('Choose an independent due date for this plan task.');
+        return;
+      }
+
+      const deadlineType=normalizeDeadlineType(f.get('deadlineType'));
+      const multiComplete=f.get('multiComplete')==='yes';
+      const requiredCompletions=multiComplete
+        ?Math.max(2,Math.min(30,Math.floor(Number(f.get('requiredCompletions')||2))))
+        :1;
+
+      const changed=!task||
+        task.recurrence!==selected||
+        task.dueDate!==dueDate||
+        (selected==='Deadline'&&normalizeDeadlineType(task.deadlineType)!==deadlineType)||
+        !!task.multiComplete!==multiComplete||
+        Number(task.requiredCompletions||1)!==requiredCompletions;
+
+      const updated={
+        ...(task||{}),
+        id:task?.id||uid(),
+        title,
+        recurrence:selected,
+        dueDate,
+        deadlineType,
+        multiComplete,
+        requiredCompletions,
+        isCompleted:changed?false:!!task.isCompleted,
+        completionPeriod:changed?'':(task?.completionPeriod||''),
+        completionCount:changed?0:Number(task?.completionCount||0),
+        completionSteps:changed?[]:(Array.isArray(task?.completionSteps)?task.completionSteps:[]),
+        completedWeekdays:changed?[]:(Array.isArray(task?.completedWeekdays)?task.completedWeekdays:[]),
+        xpEarned:Math.max(0,Number(task?.xpEarned||0)),
+        lastTrainRewards:cleanTrainRewards(task?.lastTrainRewards)
+      };
+
+      mission.planTasks=Array.isArray(mission.planTasks)?mission.planTasks:[];
+      const index=mission.planTasks.findIndex(x=>x.id===updated.id);
+      if(index<0)mission.planTasks.push(updated);
+      else mission.planTasks[index]=updated;
+
+      save();
+      missionDetailsDialog(mission);
+    });
+
+    const recurrenceSelect=$('select[name="recurrence"]',modalRoot);
+    const deadlineField=$('#plan-task-deadline-field',modalRoot);
+    const multiToggle=$('input[name="multiComplete"]',modalRoot);
+    const count=$('input[name="requiredCompletions"]',modalRoot);
+
+    const update=()=>{
+      if(deadlineField)deadlineField.hidden=(recurrenceSelect?.value||'Deadline')!=='Deadline';
+      if(count)count.disabled=!multiToggle?.checked;
+    };
+
+    recurrenceSelect?.addEventListener('change',update);
+    multiToggle?.addEventListener('change',update);
+    update();
+  }
+
+  function deleteMissionPlanTask(mission,task){
+    if(!mission||!task)return;
+    if(!confirm(`Delete the plan task "${task.title}"?`))return;
+
+    mission.planTasks=(mission.planTasks||[]).filter(t=>t.id!==task.id);
+    save();
+    missionDetailsDialog(mission);
+  }
+
   function activityPage(kind){
     let list=kind==='Task'?state.tasks:state.missions;
+
     const taskType=a=>{
       if(isDone(a))return 'Completed';
       if(a.recurrence==='Deadline')return 'Deadline';
@@ -698,54 +1258,79 @@
       if(a.recurrence==='Weekly')return 'Weekly';
       return 'One-time';
     };
+
     const sections=kind==='Task'
       ?['One-time','Daily','Weekly','Weekly (specific weekdays)','Deadline','Completed']
       :['One-time','Deadline','Completed'];
+
     const card=a=>{
       let done=isDone(a),late=overdue(a),specific=kind==='Task'&&isSpecificWeekdayTask(a);
       let progress=taskProgress(a),required=requiredCompletions(a);
       let weekdayLabel=specific?a.weekdays.slice().sort((x,y)=>x-y).map(n=>WEEKDAYS[n].slice(0,3)).join(', '):'';
+      const canComplete=canCompleteDeadline(a);
       let controls='';
+
       if(done){
         controls=`<span class="done small">${a.lastSkippedPeriod===activityPeriod(a)?'↷ Cancelled for this period':'✓ Completed for this period'}</span>`;
       }else if(specific){
         controls=a.weekdays.slice().sort((x,y)=>x-y).map(day=>{
           let completed=progress.weekdays.includes(day),isToday=day===todayWeekday(),skipped=isToday&&todayWasSkipped(a);
-          return `<button class="btn tiny ${completed?'secondary':''}" data-complete-weekday="${day}" data-id="${a.id}" ${completed||!isToday||skipped?'disabled':''}>${completed?'✓ ':''}${WEEKDAYS[day]}${skipped?' · Cancelled':''}</button>`;
+          return `<button class="btn tiny ${completed?'secondary':''}" data-complete-weekday="${day}" data-id="${a.id}" ${completed||!isToday||skipped||!canComplete?'disabled':''}>${completed?'✓ ':''}${WEEKDAYS[day]}${skipped?' · Cancelled':''}</button>`;
         }).join('');
         controls+=`<div class="completion-progress">${progress.weekdays.length} / ${required} weekdays completed this week. Buttons are available only on their selected weekday.</div>`;
-        if(progress.weekdays.length>=required)controls+=`<button class="btn tiny" data-complete-activity="Task" data-id="${a.id}">Finish and claim rewards</button>`;
+        if(progress.weekdays.length>=required)controls+=`<button class="btn tiny" data-complete-activity="Task" data-id="${a.id}" ${canComplete?'':'disabled'}>Finish and claim rewards</button>`;
         if(todayWasSkipped(a))controls+=`<div class="completion-progress">Today's occurrence was cancelled.</div>`;
       }else if(required>1){
         controls=progress.steps.length>=required
-          ?`<button class="btn tiny" data-complete-activity="${kind}" data-id="${a.id}">Finish and claim rewards</button>`
-          :Array.from({length:required},(_,step)=>`<button class="btn tiny ${progress.steps.includes(step)?'secondary':''}" data-complete-step="${step}" data-id="${a.id}" ${progress.steps.includes(step)?'disabled':''}>${progress.steps.includes(step)?'✓ ':''}Completion ${step+1}</button>`).join('');
+          ?`<button class="btn tiny" data-complete-activity="${kind}" data-id="${a.id}" ${canComplete?'':'disabled'}>Finish and claim rewards</button>`
+          :Array.from({length:required},(_,step)=>`
+            <button class="btn tiny ${progress.steps.includes(step)?'secondary':''}" data-complete-step="${step}" data-id="${a.id}" ${progress.steps.includes(step)||!canComplete?'disabled':''}>
+              ${progress.steps.includes(step)?'✓ ':''}Completion ${step+1}
+            </button>
+          `).join('');
         controls+=`<div class="completion-progress">${progress.steps.length} / ${required} completions this ${a.recurrence==='Daily'?'day':a.recurrence==='Weekly'?'week':'task'}.</div>`;
       }else{
-        controls=`<button class="btn tiny" data-complete-activity="${kind}" data-id="${a.id}">Complete ${kind}</button>`;
+        controls=`<button class="btn tiny" data-complete-activity="${kind}" data-id="${a.id}" ${canComplete?'':'disabled'}>Complete ${kind}</button>`;
       }
+
+      if(!done&&!canComplete){
+        controls+=`<div class="completion-progress">${esc(deadlineRestrictionText(a))}</div>`;
+      }
+
       const canCancelToday=!specific||(a.weekdays.includes(todayWeekday())&&!progress.weekdays.includes(todayWeekday())&&!todayWasSkipped(a));
-      if(kind==='Task'&&!done&&['Daily','Weekly'].includes(a.recurrence)&&canCancelToday)controls+=`<button class="btn tiny secondary" data-cancel-activity="${a.id}">Cancel this time</button>`;
+      if(kind==='Task'&&!done&&['Daily','Weekly'].includes(a.recurrence)&&canCancelToday){
+        controls+=`<button class="btn tiny secondary" data-cancel-activity="${a.id}">Cancel this time</button>`;
+      }
+
+      const planTaskCount=kind==='Mission'?(a.planTasks||[]).length:0;
+
       return `
         <article class="activity-card ${done?'completed':''} ${late?'is-overdue':''}">
-          <div class="activity-main"><div class="activity-info">
-            <h3 class="activity-title">${esc(a.title)}</h3>
-            <div class="activity-meta"><span class="pill">${esc(specific?'Weekly (specific weekdays)':a.recurrence||'One-time')}</span>
-              ${weekdayLabel?`<span class="pill">${esc(weekdayLabel)}</span>`:''}
-              ${a.priority?`<span class="pill">${esc(a.priority)} priority</span>`:''}
-              ${a.dueDate?`<span class="pill ${late?'overdue-text':''}">Due ${esc(dateLabel(a.dueDate))}</span>`:''}
-              ${late?'<span class="pill overdue-text">OVERDUE</span>':''}
+          <div class="activity-main">
+            <div class="activity-info">
+              <h3 class="activity-title">${esc(a.title)}</h3>
+              <div class="activity-meta">
+                <span class="pill">${esc(specific?'Weekly (specific weekdays)':a.recurrence||'One-time')}</span>
+                ${weekdayLabel?`<span class="pill">${esc(weekdayLabel)}</span>`:''}
+                ${a.priority?`<span class="pill">${esc(a.priority)} priority</span>`:''}
+                ${a.dueDate?`<span class="pill ${late?'overdue-text':''}">Due ${esc(dateLabel(a.dueDate))}</span>`:''}
+                ${a.recurrence==='Deadline'?`<span class="pill">${normalizeDeadlineType(a.deadlineType)==='OnDate'?'On the Date':'Until the Date'}</span>`:''}
+                ${late?'<span class="pill overdue-text">OVERDUE</span>':''}
+                ${planTaskCount?`<span class="pill">${planTaskCount} plan task${planTaskCount===1?'':'s'}</span>`:''}
+              </div>
+              <div class="sub small">${kind==='Mission'&&a.lastCompletionXP!=null?`Last completion: ${a.lastCompletionXP} XP`:'Train reward is chosen when completed'}</div>
             </div>
-            <div class="sub small">${kind==='Mission'&&a.lastCompletionXP!=null?`Last completion: ${a.lastCompletionXP} XP`:'Train reward is chosen when completed'}</div>
-          </div><div class="activity-actions">
-            ${kind==='Task'&&String(a.description||'').trim()?`<button class="btn tiny secondary" data-open-task-details="yes" data-id="${a.id}">Open Details</button>`:''}
-            ${kind==='Mission'&&(String(a.plan||'').trim()||String(a.description||'').trim())?`<button class="btn tiny secondary" data-open-mission-details="yes" data-id="${a.id}">Open Details</button>`:''}
-            <button class="btn tiny secondary" data-edit-activity="${kind}" data-id="${a.id}">Edit</button>
-            <button class="btn tiny danger" data-delete-activity="${kind}" data-id="${a.id}">Delete</button>
-          </div></div>
+            <div class="activity-actions">
+              ${kind==='Task'&&String(a.description||'').trim()?`<button class="btn tiny secondary" data-open-task-details="yes" data-id="${a.id}">Open Details</button>`:''}
+              ${kind==='Mission'&&(String(a.plan||'').trim()||String(a.description||'').trim()||String(a.whatHappened||'').trim()||planTaskCount)?`<button class="btn tiny secondary" data-open-mission-details="yes" data-id="${a.id}">Open Details</button>`:''}
+              <button class="btn tiny secondary" data-edit-activity="${kind}" data-id="${a.id}">Edit</button>
+              <button class="btn tiny danger" data-delete-activity="${kind}" data-id="${a.id}">Delete</button>
+            </div>
+          </div>
           <div class="activity-controls">${controls}</div>
         </article>`;
     };
+
     return `
       <div class="topline"><h2>Your ${kind==='Task'?'Tasks':'Missions'}</h2><button class="btn" data-add-activity="${kind}">+ Add ${kind}</button></div>
       ${sections.map(section=>{
@@ -759,8 +1344,7 @@
       ${list.length?'':'<p class="empty">Nothing here yet. Add your first '+kind.toLowerCase()+'.</p>'}
     `;
   }
-
-  function homePage(){
+    function homePage(){
     let t=state.tasks.filter(a=>!isDone(a)).length;
     let m=state.missions.filter(a=>!isDone(a)).length;
     let c=state.confidants.length;
@@ -794,7 +1378,7 @@
           let late=days<0;
           return `<article class="item">
             <div class="topline"><b>${esc(a.title)}</b><span class="${late?'overdue-text':'sub'}">${late?'OVERDUE':days===0?'DUE TODAY':`${days} day${days===1?'':'s'} left`}</span></div>
-            <div class="sub small">${esc(dateLabel(a.dueDate))}</div>
+            <div class="sub small">${esc(dateLabel(a.dueDate))} · ${normalizeDeadlineType(a.deadlineType)==='OnDate'?'On the Date':'Until the Date'}</div>
             <div class="actions"><button class="btn tiny secondary" data-open-mission="${a.id}">View mission</button></div>
           </article>`;
         }).join(''):'<p class="empty">No active missions with deadlines.</p>'}
@@ -877,39 +1461,55 @@
   function personalTaskForm(c,item=null){
     const task=item||{title:'',recurrence:'One-time',dueDate:'',isCompleted:false};
     const recurrence=task.recurrence==='Deadline'?'Deadline':'One-time';
+
     modal(`${item?'Edit':'New'} Confidant Task`,`
       ${field('Task name','title',task.title||'')}
       ${select('Frequency','recurrence',[{value:'One-time',label:'One-time'},{value:'Deadline',label:'Deadline'}],recurrence)}
       <div id="personal-deadline-field">${field('Deadline date','dueDate',task.dueDate||'','date')}</div>
-      <p class="formhint">Deadline tasks can be completed at any time, including before their deadline. The date only affects Calendar placement and overdue indication.</p>
+      <p class="formhint">Confidant task deadlines retain their existing completion behavior. The date affects Calendar placement and overdue indication.</p>
     `,f=>{
       const title=String(f.get('title')||'').trim();
       if(!title)return;
+
       const selected=f.get('recurrence');
       const dueDate=selected==='Deadline'?String(f.get('dueDate')||''):'';
-      if(selected==='Deadline'&&!dueDate){alert('Choose a deadline date.');return;}
+
+      if(selected==='Deadline'&&!dueDate){
+        alert('Choose a deadline date.');
+        return;
+      }
+
       const updated={...task,id:task.id||uid(),title,recurrence:selected,dueDate};
       const index=c.tasks.findIndex(x=>x.id===updated.id);
-      if(index<0)c.tasks.push(updated);else c.tasks[index]=updated;
+
+      if(index<0)c.tasks.push(updated);
+      else c.tasks[index]=updated;
+
       save();closeModal();render();
     });
+
     const recurrenceSelect=$('select[name="recurrence"]',modalRoot);
     const deadlineField=$('#personal-deadline-field',modalRoot);
     const updateDeadline=()=>{if(deadlineField)deadlineField.hidden=recurrenceSelect.value!=='Deadline';};
+
     if(recurrenceSelect)recurrenceSelect.addEventListener('change',updateDeadline);
     updateDeadline();
   }
 
   function completePersonalTask(c,t){
     if(!c||!t||t.isCompleted)return;
+
     modal('Complete Confidant Task',`
       ${field('Confidant points reward','pointsEarned',0,'number','min="0" max="1000" step="1"')}
       <p class="formhint">The default reward is 0 points. Completing a personal task also awards 10 overall XP.</p>
     `,f=>{
       const points=Math.max(0,Math.min(1000,Math.floor(Number(f.get('pointsEarned')||0))));
-      t.isCompleted=true;t.pointsEarned=points;t.xpEarned=10;
+      t.isCompleted=true;
+      t.pointsEarned=points;
+      t.xpEarned=10;
       c.progressPoints=Math.max(0,Number(c.progressPoints||0))+points;
       state.xp=Math.max(0,Number(state.xp||0))+10;
+
       save();closeModal();render();
     });
   }
@@ -918,11 +1518,13 @@
     const content=sections.filter(x=>String(x.value||'').trim()).map(x=>`
       <article class="item"><b>${esc(x.label)}</b><p class="text-content">${esc(x.value)}</p></article>
     `).join('');
+
     modalRoot.innerHTML=`
       <div class="modal"><div class="modalbox" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <div class="topline"><h2>${esc(title)}</h2><button type="button" class="btn secondary tiny" data-close-details>Close</button></div>
         ${content||'<p class="empty">No details have been added.</p>'}
       </div></div>`;
+
     $('[data-close-details]',modalRoot).onclick=closeModal;
   }
 
@@ -1063,7 +1665,8 @@
       </div>
     `;
   }
-    function confidantForm(c){
+
+  function confidantForm(c){
     modal(`${c?'Edit':'New'} Confidant`,`
       ${field("Confidant's name",'name',c?.name||'')}
       ${field('Short description','description',c?.description||'')}
@@ -1126,7 +1729,10 @@
 
   function downgradeForm(title,label,current,onApply){
     const available=Math.max(0,Math.floor(Number(current)||0));
-    if(!available){alert('There are no points available to remove.');return;}
+    if(!available){
+      alert('There are no points available to remove.');
+      return;
+    }
 
     modal(title,`
       <p class="note">Current ${esc(label)}: <b>${available}</b>. This change is manual and will not alter completed activity records.</p>
@@ -1138,17 +1744,28 @@
       <p class="formhint">Current overall XP: ${state.xp}.</p>
     `,f=>{
       let amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
-      if(amount<=0){alert('Enter an amount greater than zero.');return;}
-      let xp=f.get('removeXP')==='yes'?Math.max(0,Math.min(state.xp,Math.floor(Number(f.get('xpAmount')||0)))):0;
+      if(amount<=0){
+        alert('Enter an amount greater than zero.');
+        return;
+      }
+
+      let xp=f.get('removeXP')==='yes'
+        ?Math.max(0,Math.min(state.xp,Math.floor(Number(f.get('xpAmount')||0))))
+        :0;
+
       onApply(amount);
       state.xp=Math.max(0,state.xp-xp);
+
       save();closeModal();render();
     });
   }
 
   function downgradeXPForm(){
     let available=Math.max(0,Math.floor(Number(state.xp)||0));
-    if(!available){alert('There is no XP available to remove.');return;}
+    if(!available){
+      alert('There is no XP available to remove.');
+      return;
+    }
 
     modal('Downgrade Overall XP',`
       <p class="note">Current overall XP: <b>${available}</b>.</p>
@@ -1156,7 +1773,11 @@
       <p class="formhint">Removing XP can also lower your Player Level.</p>
     `,f=>{
       let amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
-      if(amount<=0){alert('Enter an amount greater than zero.');return;}
+      if(amount<=0){
+        alert('Enter an amount greater than zero.');
+        return;
+      }
+
       state.xp=Math.max(0,state.xp-amount);
       save();closeModal();render();
     });
@@ -1170,7 +1791,11 @@
       let plan=f.get('plan').trim();
       let dueDate=String(f.get('dueDate')||'');
       if(!plan)return;
-      if(!dueDate){alert('Choose a scheduled date for this hangout.');return;}
+      if(!dueDate){
+        alert('Choose a scheduled date for this hangout.');
+        return;
+      }
+
       saveFn(plan,dueDate);
       closeModal();render();
     });
@@ -1183,7 +1808,11 @@
     }
 
     modal('Complete Hangout',`
-      <div class="panel"><b>PLAN</b><p class="text-content">${esc(h.plan)}</p><div class="note">Scheduled: ${esc(h.dueDate?dateLabel(h.dueDate):'No date')}</div></div>
+      <div class="panel">
+        <b>PLAN</b>
+        <p class="text-content">${esc(h.plan)}</p>
+        <div class="note">Scheduled: ${esc(h.dueDate?dateLabel(h.dueDate):'No date')}</div>
+      </div>
       ${area('What happened','what',h.whatHappened||'')}
       ${field('Confidant points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
       ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
@@ -1275,7 +1904,10 @@
       let plan=f.get('plan').trim();
       let dueDate=String(f.get('dueDate')||'');
       if(!plan)return;
-      if(!dueDate){alert('Choose a scheduled date for this hangout.');return;}
+      if(!dueDate){
+        alert('Choose a scheduled date for this hangout.');
+        return;
+      }
 
       if(h.completedAt){
         let pts=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
@@ -1318,7 +1950,10 @@
       let plan=f.get('plan').trim();
       let dueDate=String(f.get('dueDate')||'');
       if(!plan)return;
-      if(!dueDate){alert('Choose a scheduled date for this hangout.');return;}
+      if(!dueDate){
+        alert('Choose a scheduled date for this hangout.');
+        return;
+      }
 
       if(h.completedAt){
         let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('gp')||0))));
@@ -1349,13 +1984,11 @@
       save();closeModal();render();
     });
   }
-
-  /* CALENDAR */
+    /* CALENDAR */
   function calendarEvents(date,includeFlexible=false){
     const events=[];
 
     state.tasks.forEach(a=>{
-      // Dated tasks and selected-weekday tasks appear as calendar chips.
       if(a.dueDate===date){
         events.push({kind:'Task',item:a,weeklyOccurrence:false});
       }
@@ -1370,7 +2003,20 @@
     });
 
     state.missions.forEach(a=>{
-      if(a.dueDate===date)events.push({kind:'Mission',item:a,weeklyOccurrence:false});
+      if(a.dueDate===date){
+        events.push({kind:'Mission',item:a,weeklyOccurrence:false});
+      }
+
+      (a.planTasks||[]).forEach(t=>{
+        if(t.recurrence==='Deadline'&&t.dueDate===date){
+          events.push({
+            kind:'Mission Plan Task',
+            item:t,
+            mission:a,
+            weeklyOccurrence:false
+          });
+        }
+      });
     });
 
     state.confidants.forEach(c=>{
@@ -1396,8 +2042,6 @@
     });
 
     if(includeFlexible){
-      // Flexible recurring tasks are shown in the selected-date detail only.
-      // They are intentionally excluded from the month-grid day chips.
       state.tasks.forEach(a=>{
         if(!a.dueDate&&['Daily','Weekly'].includes(a.recurrence)&&!isSpecificWeekdayTask(a)){
           if(!events.some(e=>e.kind==='Task'&&e.item.id===a.id)){
@@ -1442,7 +2086,8 @@
           ${tags.slice(0,2).map(t=>`<span class="calendar-chip tag" style="background:${esc(t.color||'#a78bfa')}">${esc(t.name)}</span>`).join('')}
           ${events.slice(0,2).map(ev=>`
             <span class="calendar-chip ${ev.kind==='Hangout'||ev.kind==='Group Hangout'?'event':overdue(ev.item)?'overdue-chip':'event'}" title="${esc(ev.item.title||ev.item.plan)}">
-              ${ev.kind==='Mission'?'◆':ev.kind==='Confidant Task'?'◉':ev.kind==='Hangout'?'♥':ev.kind==='Group Hangout'?'★':'●'} ${esc(ev.item.title||ev.item.plan)}
+              ${ev.kind==='Mission'?'◆':ev.kind==='Mission Plan Task'?'◇':ev.kind==='Confidant Task'?'◉':ev.kind==='Hangout'?'♥':ev.kind==='Group Hangout'?'★':'●'}
+              ${esc(ev.item.title||ev.item.plan)}
             </span>
           `).join('')}
           ${(tags.length+events.length>4)?`<span class="calendar-more">+${tags.length+events.length-4} more</span>`:''}
@@ -1469,6 +2114,7 @@
         <span class="pill">● Task / weekly weekday task</span>
         <span class="pill">◉ Confidant task deadline</span>
         <span class="pill">◆ Mission deadline</span>
+        <span class="pill">◇ Mission plan task deadline</span>
         <span class="pill">♥ Hangout</span>
         <span class="pill">★ Group hangout</span>
         <span class="pill">Colored label = date tag</span>
@@ -1496,15 +2142,39 @@
           const title=ev.item.title||ev.item.plan||'';
           const done=isHangout?!!ev.item.completedAt:isDone(ev.item);
           const flexible=!!ev.flexible;
+          const deadline=ev.item.recurrence==='Deadline';
+
+          let status=flexible
+            ?`${ev.item.recurrence} · Flexible schedule`
+            :ev.weeklyOccurrence
+              ?'Weekly occurrence'
+              :done
+                ?'Completed'
+                :isHangout
+                  ?'Scheduled hangout'
+                  :'Deadline';
+
+          if(deadline){
+            status+=` · ${normalizeDeadlineType(ev.item.deadlineType)==='OnDate'?'On the Date':'Until the Date'}`;
+          }
+
           return `
             <article class="item">
-              <b>${ev.kind==='Mission'?'Mission':ev.kind==='Confidant Task'?'Confidant task':ev.kind==='Hangout'?'Hangout':ev.kind==='Group Hangout'?'Group hangout':'Task'}: ${esc(title)}</b>
+              <b>
+                ${ev.kind==='Mission'?'Mission':
+                  ev.kind==='Mission Plan Task'?'Mission plan task':
+                  ev.kind==='Confidant Task'?'Confidant task':
+                  ev.kind==='Hangout'?'Hangout':
+                  ev.kind==='Group Hangout'?'Group hangout':'Task'}:
+                ${esc(title)}
+              </b>
               <div class="sub small">
                 ${ev.item.priority?esc(ev.item.priority)+' priority · ':''}
-                ${flexible?(ev.item.recurrence+' · Flexible schedule'):ev.weeklyOccurrence?'Weekly occurrence':done?'Completed':isHangout?'Scheduled hangout':'Deadline'}
+                ${esc(status)}
                 ${overdue(ev.item)?' · OVERDUE':''}
                 ${isHangout&&done?' · Completed':''}
               </div>
+              ${ev.kind==='Mission Plan Task'?`<div class="sub small">Mission: ${esc(ev.mission.title)}</div>`:''}
               <div class="actions">
                 ${ev.kind==='Confidant Task'
                   ?`<button class="btn tiny secondary" data-calendar-confidant-task="${ev.confidant.id}">Open Confidant</button>`
@@ -1512,7 +2182,9 @@
                     ?`<button class="btn tiny secondary" data-calendar-hangout="${ev.confidant.id}" data-id="${ev.item.id}">Open hangout</button>`
                     :ev.kind==='Group Hangout'
                       ?`<button class="btn tiny secondary" data-calendar-group-hangout="${ev.group.id}" data-id="${ev.item.id}">Open group hangout</button>`
-                      :`<button class="btn tiny secondary" data-calendar-event="${ev.kind}" data-id="${ev.item.id}">Open ${ev.kind.toLowerCase()}</button>`}
+                      :ev.kind==='Mission Plan Task'
+                        ?`<button class="btn tiny secondary" data-calendar-plan-task="${ev.mission.id}" data-id="${ev.item.id}">Open plan task</button>`
+                        :`<button class="btn tiny secondary" data-calendar-event="${ev.kind}" data-id="${ev.item.id}">Open ${ev.kind.toLowerCase()}</button>`}
               </div>
             </article>`;
         }).join('')||'<p class="empty">No tasks, missions, or hangouts on this date.</p>'}
@@ -1537,16 +2209,30 @@
     `,f=>{
       let name=f.get('name').trim(),start=f.get('startDate'),end=f.get('endDate');
       if(!name||!start||!end)return;
-      if(start>end){alert('The end date must be the same as or later than the start date.');return;}
 
-      let data={id:t.id||uid(),name,color:f.get('color')||'#a78bfa',startDate:start,endDate:end};
+      if(start>end){
+        alert('The end date must be the same as or later than the start date.');
+        return;
+      }
+
+      let data={
+        id:t.id||uid(),
+        name,
+        color:f.get('color')||'#a78bfa',
+        startDate:start,
+        endDate:end
+      };
+
       let i=state.calendarTags.findIndex(x=>x.id===data.id);
-      if(i<0)state.calendarTags.push(data);else state.calendarTags[i]=data;
+      if(i<0)state.calendarTags.push(data);
+      else state.calendarTags[i]=data;
+
       calendarSelectedDate=start;
       save();closeModal();render();
     });
   }
-    function settingsPage(){
+
+  function settingsPage(){
     return `
       <div class="panel">
         <h2>Appearance</h2>
@@ -1600,13 +2286,19 @@
     if(activeConfidant){
       let c=state.confidants.find(x=>x.id===activeConfidant);
       if(!c)activeConfidant=null;
-      else{view.innerHTML=confProfile(c);return;}
+      else{
+        view.innerHTML=confProfile(c);
+        return;
+      }
     }
 
     if(activeGroup){
       let g=state.groups.find(x=>x.id===activeGroup);
       if(!g)activeGroup=null;
-      else{view.innerHTML=groupProfile(g);return;}
+      else{
+        view.innerHTML=groupProfile(g);
+        return;
+      }
     }
 
     view.innerHTML=
@@ -1629,21 +2321,34 @@
     if(!b)return;
 
     if(b.dataset.theme&&THEMES[b.dataset.theme]){
-      state.theme=b.dataset.theme;save();applyTheme();render();return;
+      state.theme=b.dataset.theme;
+      save();applyTheme();render();
+      return;
     }
 
     if(b.dataset.tab){
-      tab=b.dataset.tab;activeConfidant=null;activeGroup=null;render();return;
+      tab=b.dataset.tab;
+      activeConfidant=null;
+      activeGroup=null;
+      render();
+      return;
     }
 
-    if(b.dataset.addActivity){activityForm(b.dataset.addActivity);return;}
+    if(b.dataset.addActivity){
+      activityForm(b.dataset.addActivity);
+      return;
+    }
 
     if(b.dataset.editActivity){
       let list=b.dataset.editActivity==='Task'?state.tasks:state.missions;
-      activityForm(b.dataset.editActivity,byId(list,b.dataset.id));return;
+      activityForm(b.dataset.editActivity,byId(list,b.dataset.id));
+      return;
     }
 
-    if(b.dataset.deleteActivity){deleteActivity(b.dataset.deleteActivity,b.dataset.id);return;}
+    if(b.dataset.deleteActivity){
+      deleteActivity(b.dataset.deleteActivity,b.dataset.id);
+      return;
+    }
 
     if(b.dataset.openTaskDetails){
       const a=byId(state.tasks,b.dataset.id);
@@ -1653,63 +2358,115 @@
 
     if(b.dataset.openMissionDetails){
       const a=byId(state.missions,b.dataset.id);
-      if(a)detailsDialog(a.title,[
-        {label:'Plan',value:a.plan||''},
-        {label:'Description',value:a.description||''},
-        {label:'What happened?',value:a.whatHappened||''}
-      ]);
+      if(a)missionDetailsDialog(a);
+      return;
+    }
+
+    if(b.dataset.addMissionPlanTask){
+      const mission=byId(state.missions,b.dataset.addMissionPlanTask);
+      if(mission)missionPlanTaskForm(mission);
+      return;
+    }
+
+    if(b.dataset.editMissionPlanTask){
+      const mission=byId(state.missions,b.dataset.editMissionPlanTask);
+      const task=mission?byId(mission.planTasks,b.dataset.taskId):null;
+      if(mission&&task)missionPlanTaskForm(mission,task);
+      return;
+    }
+
+    if(b.dataset.deleteMissionPlanTask){
+      const mission=byId(state.missions,b.dataset.deleteMissionPlanTask);
+      const task=mission?byId(mission.planTasks,b.dataset.taskId):null;
+      if(mission&&task)deleteMissionPlanTask(mission,task);
+      return;
+    }
+
+    if(b.dataset.completePlanTask){
+      completePlanTask(b.dataset.completePlanTask,b.dataset.taskId);
+      return;
+    }
+
+    if(b.dataset.completePlanStep!=null){
+      completePlanTask(
+        b.dataset.missionId,
+        b.dataset.taskId,
+        Number(b.dataset.completePlanStep)
+      );
       return;
     }
 
     if(b.dataset.completeWeekday){
-      completeActivity('Task',b.dataset.id,Number(b.dataset.completeWeekday));return;
+      completeActivity('Task',b.dataset.id,Number(b.dataset.completeWeekday));
+      return;
     }
 
     if(b.dataset.completeStep){
-      completeActivity('Task',b.dataset.id,null,Number(b.dataset.completeStep));return;
+      completeActivity('Task',b.dataset.id,null,Number(b.dataset.completeStep));
+      return;
     }
 
-    if(b.dataset.cancelActivity){cancelActivityThisTime(b.dataset.cancelActivity);return;}
+    if(b.dataset.cancelActivity){
+      cancelActivityThisTime(b.dataset.cancelActivity);
+      return;
+    }
 
     if(b.dataset.completeActivity){
-      completeActivity(b.dataset.completeActivity,b.dataset.id);return;
+      completeActivity(b.dataset.completeActivity,b.dataset.id);
+      return;
     }
 
     if(b.dataset.openMission){
       tab='missions';
-      activityForm('Mission',byId(state.missions,b.dataset.openMission));return;
+      activityForm('Mission',byId(state.missions,b.dataset.openMission));
+      return;
     }
 
-    if(b.hasAttribute('data-downgrade-xp')){downgradeXPForm();return;}
+    if(b.hasAttribute('data-downgrade-xp')){
+      downgradeXPForm();
+      return;
+    }
 
     if(b.dataset.downgradeStat){
       let n=b.dataset.downgradeStat;
       let x=state.stats[n]||{level:1,train:0};
+
       downgradeForm(`Downgrade ${n}`,`${n} Train`,x.train||0,a=>{
-        x.train=Math.max(0,Number(x.train||0)-a);state.stats[n]=x;
+        x.train=Math.max(0,Number(x.train||0)-a);
+        state.stats[n]=x;
       });
       return;
     }
 
     if(b.dataset.downgradeConf){
       let c=byId(state.confidants,b.dataset.downgradeConf);
-      if(c)downgradeForm(`Downgrade ${c.name}`,`${c.name} Confidant points`,c.progressPoints,a=>{
-        c.progressPoints=Math.max(0,Number(c.progressPoints||0)-a);
-      });
+      if(c){
+        downgradeForm(`Downgrade ${c.name}`,`${c.name} Confidant points`,c.progressPoints,a=>{
+          c.progressPoints=Math.max(0,Number(c.progressPoints||0)-a);
+        });
+      }
       return;
     }
 
     if(b.dataset.downgradeGroup){
       let g=byId(state.groups,b.dataset.downgradeGroup);
-      if(g)downgradeForm(`Downgrade ${g.name}`,`${g.name} group points`,g.progressPoints,a=>{
-        g.progressPoints=Math.max(0,Number(g.progressPoints||0)-a);
-      });
+      if(g){
+        downgradeForm(`Downgrade ${g.name}`,`${g.name} group points`,g.progressPoints,a=>{
+          g.progressPoints=Math.max(0,Number(g.progressPoints||0)-a);
+        });
+      }
       return;
     }
 
-    if(b.hasAttribute('data-add-confidant')){confidantForm(null);return;}
+    if(b.hasAttribute('data-add-confidant')){
+      confidantForm(null);
+      return;
+    }
 
-    if(b.dataset.editConf){confidantForm(byId(state.confidants,b.dataset.editConf));return;}
+    if(b.dataset.editConf){
+      confidantForm(byId(state.confidants,b.dataset.editConf));
+      return;
+    }
 
     if(b.dataset.deleteConf){
       if(confirm('Delete this Confidant? Groups will no longer include this member.')){
@@ -1720,13 +2477,27 @@
       return;
     }
 
-    if(b.dataset.openConf){activeConfidant=b.dataset.openConf;render();return;}
+    if(b.dataset.openConf){
+      activeConfidant=b.dataset.openConf;
+      render();
+      return;
+    }
 
-    if(b.hasAttribute('data-back-conf')){activeConfidant=null;render();return;}
+    if(b.hasAttribute('data-back-conf')){
+      activeConfidant=null;
+      render();
+      return;
+    }
 
-    if(b.hasAttribute('data-add-group')){groupForm(null);return;}
+    if(b.hasAttribute('data-add-group')){
+      groupForm(null);
+      return;
+    }
 
-    if(b.dataset.editGroup){groupForm(byId(state.groups,b.dataset.editGroup));return;}
+    if(b.dataset.editGroup){
+      groupForm(byId(state.groups,b.dataset.editGroup));
+      return;
+    }
 
     if(b.dataset.deleteGroup){
       if(confirm('Delete this group?')){
@@ -1736,9 +2507,17 @@
       return;
     }
 
-    if(b.dataset.openGroup){activeGroup=b.dataset.openGroup;render();return;}
+    if(b.dataset.openGroup){
+      activeGroup=b.dataset.openGroup;
+      render();
+      return;
+    }
 
-    if(b.hasAttribute('data-back-group')){activeGroup=null;render();return;}
+    if(b.hasAttribute('data-back-group')){
+      activeGroup=null;
+      render();
+      return;
+    }
 
     if(b.dataset.addHangout){
       let c=byId(state.confidants,b.dataset.addHangout);
@@ -1779,11 +2558,13 @@
 
       if(confirm('Delete this hangout?')){
         let h=byId(c.hangouts,b.dataset.id);
+
         if(h?.completedAt){
           c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0));
           state.xp=Math.max(0,state.xp-(h.xpEarned||0));
           applyTrainRewardsChange(h.trainRewards,{});
         }
+
         c.hangouts=c.hangouts.filter(x=>x.id!==b.dataset.id);
         save();render();
       }
@@ -1814,6 +2595,7 @@
           c.progressPoints=Math.max(0,Number(c.progressPoints||0)-points);
           state.xp=Math.max(0,Number(state.xp||0)-xp);
         }
+
         c.tasks=c.tasks.filter(x=>x.id!==b.dataset.id);
         save();render();
       }
@@ -1869,6 +2651,7 @@
           state.xp=Math.max(0,state.xp-(h.xpEarned||0));
           applyTrainRewardsChange(h.trainRewards,{});
         }
+
         g.hangouts=g.hangouts.filter(x=>x.id!==b.dataset.id);
         save();render();
       }
@@ -1878,39 +2661,67 @@
     /* CALENDAR CONTROLS */
 
     if(b.hasAttribute('data-calendar-prev')){
-      calendarCursor.setMonth(calendarCursor.getMonth()-1);render();return;
+      calendarCursor.setMonth(calendarCursor.getMonth()-1);
+      render();
+      return;
     }
 
     if(b.hasAttribute('data-calendar-next')){
-      calendarCursor.setMonth(calendarCursor.getMonth()+1);render();return;
+      calendarCursor.setMonth(calendarCursor.getMonth()+1);
+      render();
+      return;
     }
 
     if(b.hasAttribute('data-calendar-today')){
-      calendarCursor=new Date();calendarSelectedDate=todayISO();render();return;
+      calendarCursor=new Date();
+      calendarSelectedDate=todayISO();
+      render();
+      return;
     }
 
     if(b.dataset.calendarDate){
-      calendarSelectedDate=b.dataset.calendarDate;render();return;
+      calendarSelectedDate=b.dataset.calendarDate;
+      render();
+      return;
     }
 
     if(b.dataset.calendarConfidantTask){
       activeConfidant=b.dataset.calendarConfidantTask;
-      activeGroup=null;tab='confidants';render();return;
+      activeGroup=null;
+      tab='confidants';
+      render();
+      return;
     }
 
     if(b.dataset.calendarHangout){
       activeConfidant=b.dataset.calendarHangout;
-      activeGroup=null;tab='confidants';render();return;
+      activeGroup=null;
+      tab='confidants';
+      render();
+      return;
     }
 
     if(b.dataset.calendarGroupHangout){
       activeGroup=b.dataset.calendarGroupHangout;
-      activeConfidant=null;tab='confidants';render();return;
+      activeConfidant=null;
+      tab='confidants';
+      render();
+      return;
+    }
+
+    if(b.dataset.calendarPlanTask){
+      const mission=byId(state.missions,b.dataset.calendarPlanTask);
+      if(mission){
+        tab='missions';
+        missionDetailsDialog(mission);
+      }
+      return;
     }
 
     if(b.dataset.calendarEvent){
       let list=b.dataset.calendarEvent==='Task'?state.tasks:state.missions;
       let a=byId(list,b.dataset.id);
+
       if(a){
         tab=b.dataset.calendarEvent==='Task'?'tasks':'missions';
         activityForm(b.dataset.calendarEvent,a);
@@ -1918,10 +2729,14 @@
       return;
     }
 
-    if(b.hasAttribute('data-add-calendar-tag')){calendarTagForm(null);return;}
+    if(b.hasAttribute('data-add-calendar-tag')){
+      calendarTagForm(null);
+      return;
+    }
 
     if(b.dataset.editCalendarTag){
-      calendarTagForm(byId(state.calendarTags,b.dataset.editCalendarTag));return;
+      calendarTagForm(byId(state.calendarTags,b.dataset.editCalendarTag));
+      return;
     }
 
     if(b.dataset.deleteCalendarTag){
@@ -1946,20 +2761,26 @@
       }else if(t&&t.isCompleted&&!x.checked){
         const points=Math.max(0,Number(t.pointsEarned??1));
         const xp=Math.max(0,Number(t.xpEarned??10));
+
         t.isCompleted=false;
         c.progressPoints=Math.max(0,Number(c.progressPoints||0)-points);
         state.xp=Math.max(0,Number(state.xp||0)-xp);
+
         delete t.pointsEarned;
         delete t.xpEarned;
+
         save();render();
       }
     }
 
-    if(x.id==='restore-file'&&x.files?.[0])restoreBackup(x.files[0]);
+    if(x.id==='restore-file'&&x.files?.[0]){
+      restoreBackup(x.files[0]);
+    }
   });
 
   async function exportBackup(){
     let password=prompt('Choose a password for this encrypted backup (at least 8 characters):');
+
     if(!password||password.length<8){
       alert('Use a password with at least 8 characters.');
       return;
@@ -1970,11 +2791,18 @@
       let salt=crypto.getRandomValues(new Uint8Array(16));
       let iv=crypto.getRandomValues(new Uint8Array(12));
       let km=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);
+
       let key=await crypto.subtle.deriveKey(
         {name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},
         km,{name:'AES-GCM',length:256},false,['encrypt']
       );
-      let cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(state)));
+
+      let cipher=await crypto.subtle.encrypt(
+        {name:'AES-GCM',iv},
+        key,
+        enc.encode(JSON.stringify(state))
+      );
+
       let b64=a=>btoa(String.fromCharCode(...a));
       let payload={
         format:'phantom-life-encrypted-v1',
@@ -1982,10 +2810,15 @@
         iv:b64(iv),
         data:b64(new Uint8Array(cipher))
       };
+
       let blob=new Blob([JSON.stringify(payload)],{type:'application/json'});
       let url=URL.createObjectURL(blob);
       let a=document.createElement('a');
-      a.href=url;a.download='phantom-life-backup.json';a.click();
+
+      a.href=url;
+      a.download='phantom-life-backup.json';
+      a.click();
+
       URL.revokeObjectURL(url);
     }catch(e){
       alert('Backup export failed: '+e.message);
@@ -2003,13 +2836,18 @@
       let fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
       let enc=new TextEncoder();
       let km=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);
+
       let key=await crypto.subtle.deriveKey(
         {name:'PBKDF2',salt:fromB64(p.salt),iterations:250000,hash:'SHA-256'},
         km,{name:'AES-GCM',length:256},false,['decrypt']
       );
+
       let plain=await crypto.subtle.decrypt(
-        {name:'AES-GCM',iv:fromB64(p.iv)},key,fromB64(p.data)
+        {name:'AES-GCM',iv:fromB64(p.iv)},
+        key,
+        fromB64(p.data)
       );
+
       let restored=JSON.parse(new TextDecoder().decode(plain));
 
       if(!restored||!Array.isArray(restored.confidants)||!Array.isArray(restored.groups)){
@@ -2017,15 +2855,33 @@
       }
 
       state={...fresh(),...restored};
+
       state.tasks=Array.isArray(state.tasks)?state.tasks:[];
       state.missions=Array.isArray(state.missions)?state.missions:[];
       state.calendarTags=Array.isArray(state.calendarTags)?state.calendarTags:[];
       state.confidants=Array.isArray(state.confidants)?state.confidants:[];
       state.groups=Array.isArray(state.groups)?state.groups:[];
 
+      state.tasks.forEach(a=>{
+        if(a.recurrence==='Deadline')a.deadlineType=normalizeDeadlineType(a.deadlineType);
+      });
+
+      state.missions.forEach(a=>{
+        if(!['','Deadline',undefined,null].includes(a.recurrence)){
+          a.recurrence=a.dueDate?'Deadline':'';
+          delete a.weekdays;
+        }
+
+        if(a.recurrence==='Deadline')a.deadlineType=normalizeDeadlineType(a.deadlineType);
+
+        a.planTasks=(Array.isArray(a.planTasks)?a.planTasks:[])
+          .map(t=>normalizePlanTask(t,a.recurrence==='Deadline'));
+      });
+
       state.confidants.forEach(c=>{
         c.hangouts=Array.isArray(c.hangouts)?c.hangouts:[];
         c.tasks=Array.isArray(c.tasks)?c.tasks:[];
+
         c.hangouts.forEach(h=>{
           h.xpEarned=Math.max(0,Number(h.xpEarned||0));
           h.trainRewards=cleanTrainRewards(h.trainRewards);
@@ -2035,6 +2891,7 @@
 
       state.groups.forEach(g=>{
         g.hangouts=Array.isArray(g.hangouts)?g.hangouts:[];
+
         g.hangouts.forEach(h=>{
           h.xpEarned=Math.max(0,Number(h.xpEarned||0));
           h.trainRewards=cleanTrainRewards(h.trainRewards);
@@ -2042,14 +2899,8 @@
         });
       });
 
-      state.missions.forEach(a=>{
-        if(!['','Deadline',undefined,null].includes(a.recurrence)){
-          a.recurrence=a.dueDate?'Deadline':'';
-          delete a.weekdays;
-        }
-      });
-
       state.stats=state.stats&&typeof state.stats==='object'?state.stats:{};
+
       STATS.forEach(s=>{
         let v=state.stats[s];
         state.stats[s]=v&&typeof v==='object'
@@ -2061,6 +2912,7 @@
       state.theme=THEMES[state.theme]?state.theme:'purple';
 
       save();
+
       activeConfidant=null;
       activeGroup=null;
       tab='home';
