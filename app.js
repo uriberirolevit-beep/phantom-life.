@@ -1,4 +1,4 @@
-/* PHANTOM LIFE — expanded web edition v21 */
+/* PHANTOM LIFE — expanded web edition v22 */
 (() => {
   'use strict';
 
@@ -41,6 +41,7 @@
   state.tasks=Array.isArray(state.tasks)?state.tasks:[];
   state.missions=Array.isArray(state.missions)?state.missions:[];
   state.calendarTags=Array.isArray(state.calendarTags)?state.calendarTags:[];
+
   // Missions support only One-time and Deadline schedules. Preserve existing due dates.
   state.missions.forEach(a=>{
     if(!['','Deadline',undefined,null].includes(a.recurrence)){
@@ -73,11 +74,14 @@
   state.confidants.forEach(c=>c.hangouts.forEach(h=>{
     h.xpEarned=Math.max(0,Number(h.xpEarned||0));
     h.trainRewards=cleanTrainRewards(h.trainRewards);
+    // Old hangouts without dates remain usable. New hangouts receive a date.
+    if(typeof h.dueDate!=='string')h.dueDate='';
   }));
 
   state.groups.forEach(g=>g.hangouts.forEach(h=>{
     h.xpEarned=Math.max(0,Number(h.xpEarned||0));
     h.trainRewards=cleanTrainRewards(h.trainRewards);
+    if(typeof h.dueDate!=='string')h.dueDate='';
   }));
 
   state.stats=state.stats&&typeof state.stats==='object'?state.stats:{};
@@ -148,15 +152,7 @@
               <span>${s}</span>
             </label>
             <div class="train-amount">
-              <input
-                type="number"
-                name="trainAmount_${s}"
-                value="${rewards[s]||0}"
-                min="0"
-                max="1000"
-                step="1"
-                aria-label="${s} Train amount"
-              >
+              <input type="number" name="trainAmount_${s}" value="${rewards[s]||0}" min="0" max="1000" step="1" aria-label="${s} Train amount">
             </div>
           </div>
         `).join('')}
@@ -170,11 +166,7 @@
     STATS.forEach(s=>{
       if(formData.get(`train_${s}`)!=='yes')return;
 
-      const amount=Math.max(
-        0,
-        Math.min(1000,Math.floor(Number(formData.get(`trainAmount_${s}`)||0)))
-      );
-
+      const amount=Math.max(0,Math.min(1000,Math.floor(Number(formData.get(`trainAmount_${s}`)||0))));
       if(amount>0)rewards[s]=amount;
     });
 
@@ -384,9 +376,6 @@
     return `${year}-W${String(week).padStart(2,'0')}`;
   }
 
-  // A Sunday-based key is used for weekly-specific tasks so all selected days
-  // belong to the same completion period. It differs from the generic weekly
-  // period. Ordinary Weekly tasks retain the original period key to preserve progress.
   function sundayWeekPeriod(date=new Date()){
     const start=new Date(date.getFullYear(),date.getMonth(),date.getDate());
     start.setDate(start.getDate()-start.getDay());
@@ -399,8 +388,6 @@
     return 'once';
   }
 
-  // Migrate in-progress weekly-specific tasks from the previous Monday-based key
-  // only when that key represents the current week. This avoids losing this week's work.
   state.tasks.forEach(a=>{
     if(!isSpecificWeekdayTask(a))return;
     const oldWeek=period('Weekly'),newWeek=activityPeriod(a);
@@ -525,7 +512,7 @@
     const existingWeekdays=Array.isArray(a.weekdays)?a.weekdays:[];
     let recurrenceValue=isSpecificWeekdayTask(a)?'Weekly-specific':(a.recurrence||'One-time');
     if(kind==='Mission'&&!['One-time','Deadline'].includes(recurrenceValue))recurrenceValue=a.dueDate?'Deadline':'One-time';
-    const recurrenceOptions=kind==='Task'?[ 
+    const recurrenceOptions=kind==='Task'?[
       {value:'One-time',label:'One-time'},
       {value:'Daily',label:'Daily'},
       {value:'Weekly',label:'Weekly'},
@@ -643,8 +630,6 @@
       }
     }
 
-    // Persist the final button press before opening the reward dialog. If the
-    // dialog is dismissed, the user can reopen it without repeating completions.
     save();
     render();
 
@@ -782,9 +767,7 @@
     let g=state.groups.length;
     let level=Math.floor(state.xp/100)+1;
 
-    let active=state.missions
-      .filter(a=>a.dueDate&&!isDone(a))
-      .sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
+    let active=state.missions.filter(a=>a.dueDate&&!isDone(a)).sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
 
     return `
       <div class="grid">
@@ -800,33 +783,20 @@
         <h2>EXPERIENCE</h2>
         <div class="bar"><i style="width:${state.xp%100}%"></i></div>
         <div class="sub small">${state.xp%100} / 100 XP to next player level</div>
-        <div class="actions">
-          <button class="btn tiny secondary" data-downgrade-xp>Downgrade XP</button>
-        </div>
+        <div class="actions"><button class="btn tiny secondary" data-downgrade-xp>Downgrade XP</button></div>
       </div>
 
       <div class="panel">
         <h2>MISSION DEADLINES</h2>
         <p class="note">Countdown for your active missions with deadlines.</p>
-
         ${active.length?active.map(a=>{
           let days=daysBetween(todayISO(),a.dueDate);
           let late=days<0;
-
-          return `
-            <article class="item">
-              <div class="topline">
-                <b>${esc(a.title)}</b>
-                <span class="${late?'overdue-text':'sub'}">
-                  ${late?'OVERDUE':days===0?'DUE TODAY':`${days} day${days===1?'':'s'} left`}
-                </span>
-              </div>
-              <div class="sub small">${esc(dateLabel(a.dueDate))}</div>
-              <div class="actions">
-                <button class="btn tiny secondary" data-open-mission="${a.id}">View mission</button>
-              </div>
-            </article>
-          `;
+          return `<article class="item">
+            <div class="topline"><b>${esc(a.title)}</b><span class="${late?'overdue-text':'sub'}">${late?'OVERDUE':days===0?'DUE TODAY':`${days} day${days===1?'':'s'} left`}</span></div>
+            <div class="sub small">${esc(dateLabel(a.dueDate))}</div>
+            <div class="actions"><button class="btn tiny secondary" data-open-mission="${a.id}">View mission</button></div>
+          </article>`;
         }).join(''):'<p class="empty">No active missions with deadlines.</p>'}
       </div>
 
@@ -843,92 +813,51 @@
       ${STATS.map(s=>{
         let p=statInfo(s);
         let raw=state.stats[s]||{level:1,train:0};
-
-        return `
-          <div class="panel">
-            <div class="statline"><b>${s}</b><b>LEVEL ${p.level}</b></div>
-
-            ${p.required
-              ?`
-                <div class="bar"><i style="width:${Math.min(100,p.earned/p.required*100)}%"></i></div>
-                <div class="statline small sub">
-                  <span>${p.earned} / ${p.required} Train to next level</span>
-                  <span>${raw.train||0} total Train</span>
-                </div>
-              `
-              :'<span class="done small">MAXIMUM LEVEL</span>'
-            }
-
-            <div class="actions">
-              <button class="btn tiny secondary" data-downgrade-stat="${s}" ${Number(raw.train||0)>0?'':'disabled'}>Downgrade Train</button>
-            </div>
-          </div>
-        `;
+        return `<div class="panel">
+          <div class="statline"><b>${s}</b><b>LEVEL ${p.level}</b></div>
+          ${p.required?`
+            <div class="bar"><i style="width:${Math.min(100,p.earned/p.required*100)}%"></i></div>
+            <div class="statline small sub"><span>${p.earned} / ${p.required} Train to next level</span><span>${raw.train||0} total Train</span></div>
+          `:'<span class="done small">MAXIMUM LEVEL</span>'}
+          <div class="actions"><button class="btn tiny secondary" data-downgrade-stat="${s}" ${Number(raw.train||0)>0?'':'disabled'}>Downgrade Train</button></div>
+        </div>`;
       }).join('')}
     `;
   }
 
   function confPage(){
     return `
-      <div class="topline">
-        <h2>Your Confidants</h2>
-        <button class="btn" data-add-confidant>+ Add Confidant</button>
-      </div>
-
+      <div class="topline"><h2>Your Confidants</h2><button class="btn" data-add-confidant>+ Add Confidant</button></div>
       ${state.confidants.length?state.confidants.map(c=>{
         let p=rankInfo(c.progressPoints);
-
-        return `
-          <div class="panel">
-            <div class="topline">
-              <div class="grow">
-                <h3>${esc(c.name)}</h3>
-                <div class="sub small">${esc(c.description||'')}</div>
-              </div>
-              <b>RANK ${p.rank}</b>
-            </div>
-
-            <div class="bar"><i style="width:${p.required?p.earned/p.required*100:100}%"></i></div>
-            <div class="sub small">
-              ${p.required?`${p.earned}/${p.required} points`:'MAX RANK'}
-              · ${c.hangouts.filter(h=>h.completedAt).length+(c.legacyHangoutsCompleted||0)} completed hangouts
-            </div>
-
-            <div class="actions">
-              <button class="btn tiny" data-open-conf="${c.id}">Open profile</button>
-              <button class="btn tiny secondary" data-edit-conf="${c.id}">Edit</button>
-              <button class="btn tiny secondary" data-downgrade-conf="${c.id}" ${c.progressPoints>0?'':'disabled'}>Downgrade</button>
-              <button class="btn tiny danger" data-delete-conf="${c.id}">Delete</button>
-            </div>
+        return `<div class="panel">
+          <div class="topline"><div class="grow"><h3>${esc(c.name)}</h3><div class="sub small">${esc(c.description||'')}</div></div><b>RANK ${p.rank}</b></div>
+          <div class="bar"><i style="width:${p.required?p.earned/p.required*100:100}%"></i></div>
+          <div class="sub small">${p.required?`${p.earned}/${p.required} points`:'MAX RANK'} · ${c.hangouts.filter(h=>h.completedAt).length+(c.legacyHangoutsCompleted||0)} completed hangouts</div>
+          <div class="actions">
+            <button class="btn tiny" data-open-conf="${c.id}">Open profile</button>
+            <button class="btn tiny secondary" data-edit-conf="${c.id}">Edit</button>
+            <button class="btn tiny secondary" data-downgrade-conf="${c.id}" ${c.progressPoints>0?'':'disabled'}>Downgrade</button>
+            <button class="btn tiny danger" data-delete-conf="${c.id}">Delete</button>
           </div>
-        `;
+        </div>`;
       }).join(''):'<p class="empty">You have not added any Confidants yet.</p>'}
-
       <div class="panel">
         <h3>Group Confidants</h3>
-        <div class="actions">
-          <button class="btn" data-add-group ${state.confidants.length?'':'disabled'}>+ Create group</button>
-        </div>
-
+        <div class="actions"><button class="btn" data-add-group ${state.confidants.length?'':'disabled'}>+ Create group</button></div>
         ${state.groups.length?state.groups.map(g=>{
           let p=rankInfo(g.progressPoints);
-
-          return `
-            <article class="item">
-              <div class="topline"><b>${esc(g.name)}</b><b>RANK ${p.rank}</b></div>
-              <div class="bar"><i style="width:${p.required?p.earned/p.required*100:100}%"></i></div>
-              <div class="sub small">
-                ${g.members.length} members · ${p.required?`${p.earned}/${p.required} points`:'MAX RANK'}
-              </div>
-
-              <div class="actions">
-                <button class="btn tiny" data-open-group="${g.id}">Open group</button>
-                <button class="btn tiny secondary" data-edit-group="${g.id}">Edit</button>
-                <button class="btn tiny secondary" data-downgrade-group="${g.id}" ${g.progressPoints>0?'':'disabled'}>Downgrade</button>
-                <button class="btn tiny danger" data-delete-group="${g.id}">Delete</button>
-              </div>
-            </article>
-          `;
+          return `<article class="item">
+            <div class="topline"><b>${esc(g.name)}</b><b>RANK ${p.rank}</b></div>
+            <div class="bar"><i style="width:${p.required?p.earned/p.required*100:100}%"></i></div>
+            <div class="sub small">${g.members.length} members · ${p.required?`${p.earned}/${p.required} points`:'MAX RANK'}</div>
+            <div class="actions">
+              <button class="btn tiny" data-open-group="${g.id}">Open group</button>
+              <button class="btn tiny secondary" data-edit-group="${g.id}">Edit</button>
+              <button class="btn tiny secondary" data-downgrade-group="${g.id}" ${g.progressPoints>0?'':'disabled'}>Downgrade</button>
+              <button class="btn tiny danger" data-delete-group="${g.id}">Delete</button>
+            </div>
+          </article>`;
         }).join(''):'<p class="empty">No groups created yet.</p>'}
       </div>
     `;
@@ -936,26 +865,19 @@
 
   function rankCard(label,points){
     let p=rankInfo(points);
-
-    return `
-      <div class="panel">
-        <div class="statline"><b>${label}</b><b>RANK ${p.rank}/10</b></div>
-        ${p.required
-          ?`
-            <div class="bar"><i style="width:${p.earned/p.required*100}%"></i></div>
-            <div class="sub small">${p.earned} / ${p.required} points · ${p.required-p.earned} more to Rank ${p.rank+1}</div>
-          `
-          :'<span class="done small">MAX RANK</span>'
-        }
-      </div>
-    `;
+    return `<div class="panel">
+      <div class="statline"><b>${label}</b><b>RANK ${p.rank}/10</b></div>
+      ${p.required?`
+        <div class="bar"><i style="width:${p.earned/p.required*100}%"></i></div>
+        <div class="sub small">${p.earned} / ${p.required} points · ${p.required-p.earned} more to Rank ${p.rank+1}</div>
+      `:'<span class="done small">MAX RANK</span>'}
+    </div>`;
   }
 
   function personalTaskForm(c,item=null){
     const task=item||{title:'',recurrence:'One-time',dueDate:'',isCompleted:false};
     const recurrence=task.recurrence==='Deadline'?'Deadline':'One-time';
-
-    modal(`${item?'Edit':'New'} Confidant Task`, `
+    modal(`${item?'Edit':'New'} Confidant Task`,`
       ${field('Task name','title',task.title||'')}
       ${select('Frequency','recurrence',[{value:'One-time',label:'One-time'},{value:'Deadline',label:'Deadline'}],recurrence)}
       <div id="personal-deadline-field">${field('Deadline date','dueDate',task.dueDate||'','date')}</div>
@@ -971,7 +893,6 @@
       if(index<0)c.tasks.push(updated);else c.tasks[index]=updated;
       save();closeModal();render();
     });
-
     const recurrenceSelect=$('select[name="recurrence"]',modalRoot);
     const deadlineField=$('#personal-deadline-field',modalRoot);
     const updateDeadline=()=>{if(deadlineField)deadlineField.hidden=recurrenceSelect.value!=='Deadline';};
@@ -981,14 +902,12 @@
 
   function completePersonalTask(c,t){
     if(!c||!t||t.isCompleted)return;
-    modal('Complete Confidant Task', `
+    modal('Complete Confidant Task',`
       ${field('Confidant points reward','pointsEarned',0,'number','min="0" max="1000" step="1"')}
       <p class="formhint">The default reward is 0 points. Completing a personal task also awards 10 overall XP.</p>
     `,f=>{
       const points=Math.max(0,Math.min(1000,Math.floor(Number(f.get('pointsEarned')||0))));
-      t.isCompleted=true;
-      t.pointsEarned=points;
-      t.xpEarned=10;
+      t.isCompleted=true;t.pointsEarned=points;t.xpEarned=10;
       c.progressPoints=Math.max(0,Number(c.progressPoints||0))+points;
       state.xp=Math.max(0,Number(state.xp||0))+10;
       save();closeModal();render();
@@ -997,20 +916,29 @@
 
   function detailsDialog(title,sections){
     const content=sections.filter(x=>String(x.value||'').trim()).map(x=>`
-      <article class="item">
-        <b>${esc(x.label)}</b>
-        <p class="text-content">${esc(x.value)}</p>
-      </article>
+      <article class="item"><b>${esc(x.label)}</b><p class="text-content">${esc(x.value)}</p></article>
     `).join('');
     modalRoot.innerHTML=`
-      <div class="modal">
-        <div class="modalbox" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-          <div class="topline"><h2>${esc(title)}</h2><button type="button" class="btn secondary tiny" data-close-details>Close</button></div>
-          ${content||'<p class="empty">No details have been added.</p>'}
-        </div>
-      </div>
-    `;
+      <div class="modal"><div class="modalbox" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="topline"><h2>${esc(title)}</h2><button type="button" class="btn secondary tiny" data-close-details>Close</button></div>
+        ${content||'<p class="empty">No details have been added.</p>'}
+      </div></div>`;
     $('[data-close-details]',modalRoot).onclick=closeModal;
+  }
+
+  function hangoutDateField(date){
+    return `${field('Scheduled date','dueDate',date||todayISO(),'date','required')}`;
+  }
+
+  function hangoutDateStatus(h){
+    if(!h.dueDate)return 'No scheduled date (legacy hangout)';
+    if(h.dueDate===todayISO())return 'Scheduled for today';
+    return `Scheduled for ${dateLabel(h.dueDate)}`;
+  }
+
+  function canCompleteHangout(h){
+    // Legacy hangouts created before date scheduling remain completable.
+    return !h.dueDate||h.dueDate===todayISO();
   }
 
   function confProfile(c){
@@ -1023,64 +951,46 @@
         <button class="btn secondary tiny" data-back-conf>← Confidants</button>
         <button class="btn tiny secondary" data-edit-conf="${c.id}">Edit profile</button>
       </div>
-
       <div class="panel">
         <h2>${esc(c.name)}</h2>
         <b class="sub">${esc(c.description||'')}</b>
         <p class="text-content">${esc(c.paragraph||'No story has been written yet.')}</p>
       </div>
-
       ${rankCard('CONFIDANT RANK',c.progressPoints)}
-
-      <div class="actions">
-        <button class="btn tiny secondary" data-downgrade-conf="${c.id}" ${c.progressPoints>0?'':'disabled'}>Downgrade Confidant</button>
-      </div>
-
+      <div class="actions"><button class="btn tiny secondary" data-downgrade-conf="${c.id}" ${c.progressPoints>0?'':'disabled'}>Downgrade Confidant</button></div>
       <div class="panel">
-        <div class="topline">
-          <h3>HANGOUTS</h3>
-          <button class="btn tiny" data-add-hangout="${c.id}">+ Plan hangout</button>
-        </div>
-
-        <p class="note">Create a plan, then record what happened and the points, Train, and XP earned when you complete it.</p>
-
+        <div class="topline"><h3>HANGOUTS</h3><button class="btn tiny" data-add-hangout="${c.id}">+ Plan hangout</button></div>
+        <p class="note">A hangout can only be completed on its scheduled date. You can edit its date before or after completion.</p>
         ${planned.map(h=>`
           <article class="item">
             <b class="text-content">${esc(h.plan)}</b>
+            <div class="sub small">${esc(hangoutDateStatus(h))}</div>
             <div class="actions">
-              <button class="btn tiny" data-complete-hangout="${c.id}" data-id="${h.id}">Complete hangout</button>
-              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit plan</button>
+              <button class="btn tiny" data-complete-hangout="${c.id}" data-id="${h.id}" ${canCompleteHangout(h)?'':'disabled'}>Complete hangout</button>
+              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit plan/date</button>
               <button class="btn tiny danger" data-delete-hangout="${c.id}" data-id="${h.id}">Delete</button>
             </div>
+            ${h.dueDate&&!canCompleteHangout(h)?'<div class="completion-progress">Completion is available on the scheduled date only.</div>':''}
           </article>
         `).join('')||'<p class="empty">No planned hangouts.</p>'}
-
         <h3 style="margin-top:18px">Completed hangouts (${completed.length+(c.legacyHangoutsCompleted||0)})</h3>
-
         ${completed.map(h=>`
           <article class="item">
-            <div class="sub small">${esc(new Date(h.completedAt).toLocaleString())}</div>
-            <b>PLAN</b>
-            <p class="text-content">${esc(h.plan)}</p>
-            <b>WHAT HAPPENED</b>
-            <p class="text-content">${esc(h.whatHappened||'No notes added.')}</p>
+            <div class="sub small">Scheduled: ${esc(h.dueDate?dateLabel(h.dueDate):'No date')} · Completed: ${esc(new Date(h.completedAt).toLocaleString())}</div>
+            <b>PLAN</b><p class="text-content">${esc(h.plan)}</p>
+            <b>WHAT HAPPENED</b><p class="text-content">${esc(h.whatHappened||'No notes added.')}</p>
             <span class="pill">POINTS EARNED: ${h.pointsEarned||0}</span>
             <span class="pill">XP EARNED: ${h.xpEarned||0}</span>
             ${trainSummary(h.trainRewards)?`<div class="pill">TRAIN: ${esc(trainSummary(h.trainRewards))}</div>`:''}
             <div class="actions">
-              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit record</button>
+              <button class="btn tiny secondary" data-edit-hangout="${c.id}" data-id="${h.id}">Edit record/date</button>
               <button class="btn tiny danger" data-delete-hangout="${c.id}" data-id="${h.id}">Delete</button>
             </div>
           </article>
         `).join('')||'<p class="empty">No completed hangouts yet.</p>'}
       </div>
-
       <div class="panel">
-        <div class="topline">
-          <h3>PERSONAL TASKS</h3>
-          <button class="btn tiny" data-add-personal-task="${c.id}">+ Add</button>
-        </div>
-
+        <div class="topline"><h3>PERSONAL TASKS</h3><button class="btn tiny" data-add-personal-task="${c.id}">+ Add</button></div>
         ${c.tasks.length?c.tasks.map(t=>`
           <article class="item ${overdue(t)?'is-overdue':''}">
             <div class="row">
@@ -1109,62 +1019,43 @@
         <button class="btn secondary tiny" data-back-group>← Confidants</button>
         <button class="btn tiny secondary" data-edit-group="${g.id}">Edit group</button>
       </div>
-
       ${rankCard(`${esc(g.name)} · GROUP RANK`,g.progressPoints)}
-
-      <div class="actions">
-        <button class="btn tiny secondary" data-downgrade-group="${g.id}" ${g.progressPoints>0?'':'disabled'}>Downgrade Group Rank</button>
-      </div>
-
+      <div class="actions"><button class="btn tiny secondary" data-downgrade-group="${g.id}" ${g.progressPoints>0?'':'disabled'}>Downgrade Group Rank</button></div>
       <div class="panel">
         <h3>GROUP MEMBERS (${g.members.length})</h3>
         ${g.members.map(m=>{
           let c=state.confidants.find(x=>x.id===m.confidantID);
           let r=c?rankInfo(c.progressPoints):{rank:'?'};
-
-          return `
-            <article class="item">
-              <b>${esc(c?.name||'Unknown Confidant')} · Rank ${r.rank}</b>
-              <p class="note">${esc(m.story||'No group story has been added.')}</p>
-            </article>
-          `;
+          return `<article class="item"><b>${esc(c?.name||'Unknown Confidant')} · Rank ${r.rank}</b><p class="note">${esc(m.story||'No group story has been added.')}</p></article>`;
         }).join('')}
       </div>
-
       <div class="panel">
-        <div class="topline">
-          <h3>GROUP HANGOUTS</h3>
-          <button class="btn tiny" data-add-group-hangout="${g.id}">+ Plan group hangout</button>
-        </div>
-
-        <p class="note">Each completed hangout can award points to the group, points to every group member, overall XP, and multiple Train rewards.</p>
-
+        <div class="topline"><h3>GROUP HANGOUTS</h3><button class="btn tiny" data-add-group-hangout="${g.id}">+ Plan group hangout</button></div>
+        <p class="note">A group hangout can only be completed on its scheduled date. Rewards can include group points, points for each member, overall XP, and multiple Train rewards.</p>
         ${planned.map(h=>`
           <article class="item">
             <b class="text-content">${esc(h.plan)}</b>
+            <div class="sub small">${esc(hangoutDateStatus(h))}</div>
             <div class="actions">
-              <button class="btn tiny" data-complete-group-hangout="${g.id}" data-id="${h.id}">Complete group hangout</button>
-              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit plan</button>
+              <button class="btn tiny" data-complete-group-hangout="${g.id}" data-id="${h.id}" ${canCompleteHangout(h)?'':'disabled'}>Complete group hangout</button>
+              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit plan/date</button>
               <button class="btn tiny danger" data-delete-group-hangout="${g.id}" data-id="${h.id}">Delete</button>
             </div>
+            ${h.dueDate&&!canCompleteHangout(h)?'<div class="completion-progress">Completion is available on the scheduled date only.</div>':''}
           </article>
         `).join('')||'<p class="empty">No planned group hangouts.</p>'}
-
         <h3 style="margin-top:18px">Completed group hangouts (${completed.length})</h3>
-
         ${completed.map(h=>`
           <article class="item">
-            <div class="sub small">${esc(new Date(h.completedAt).toLocaleString())}</div>
-            <b>PLAN</b>
-            <p class="text-content">${esc(h.plan)}</p>
-            <b>WHAT HAPPENED</b>
-            <p class="text-content">${esc(h.whatHappened||'No notes added.')}</p>
+            <div class="sub small">Scheduled: ${esc(h.dueDate?dateLabel(h.dueDate):'No date')} · Completed: ${esc(new Date(h.completedAt).toLocaleString())}</div>
+            <b>PLAN</b><p class="text-content">${esc(h.plan)}</p>
+            <b>WHAT HAPPENED</b><p class="text-content">${esc(h.whatHappened||'No notes added.')}</p>
             <span class="pill">GROUP POINTS: ${h.groupPointsEarned||0}</span>
             <span class="pill">POINTS FOR EACH MEMBER: ${h.individualPointsEarned||0}</span>
             <span class="pill">XP EARNED: ${h.xpEarned||0}</span>
             ${trainSummary(h.trainRewards)?`<div class="pill">TRAIN: ${esc(trainSummary(h.trainRewards))}</div>`:''}
             <div class="actions">
-              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit record</button>
+              <button class="btn tiny secondary" data-edit-group-hangout="${g.id}" data-id="${h.id}">Edit record/date</button>
               <button class="btn tiny danger" data-delete-group-hangout="${g.id}" data-id="${h.id}">Delete</button>
             </div>
           </article>
@@ -1172,8 +1063,7 @@
       </div>
     `;
   }
-
-  function confidantForm(c){
+    function confidantForm(c){
     modal(`${c?'Edit':'New'} Confidant`,`
       ${field("Confidant's name",'name',c?.name||'')}
       ${field('Short description','description',c?.description||'')}
@@ -1190,20 +1080,14 @@
         });
       }else{
         state.confidants.push({
-          id:uid(),
-          name,
+          id:uid(),name,
           description:f.get('description').trim(),
           paragraph:f.get('paragraph').trim(),
-          tasks:[],
-          progressPoints:0,
-          hangouts:[],
-          legacyHangoutsCompleted:0
+          tasks:[],progressPoints:0,hangouts:[],legacyHangoutsCompleted:0
         });
       }
 
-      save();
-      closeModal();
-      render();
+      save();closeModal();render();
     });
   }
 
@@ -1215,7 +1099,6 @@
       <label>Members and their group stories</label>
       ${state.confidants.map(c=>{
         let m=(g?.members||[]).find(x=>x.confidantID===c.id);
-
         return `
           <div class="panel" style="padding:10px">
             <div class="membercheck">
@@ -1224,48 +1107,26 @@
             </div>
             <label class="small">Story for this member (optional)</label>
             <textarea name="story_${c.id}" style="min-height:55px">${esc(m?.story||'')}</textarea>
-          </div>
-        `;
+          </div>`;
       }).join('')}
     `;
 
     modal(`${g?'Edit':'Create'} Confidant Group`,body,f=>{
       let name=f.get('name').trim();
       let ids=f.getAll('member');
-
       if(!name||!ids.length)return;
 
-      let members=ids.map(id=>({
-        confidantID:id,
-        story:String(f.get('story_'+id)||'').trim()
-      }));
-
+      let members=ids.map(id=>({confidantID:id,story:String(f.get('story_'+id)||'').trim()}));
       if(g)Object.assign(g,{name,members});
       else state.groups.push({id:uid(),name,members,progressPoints:0,hangouts:[]});
 
-      save();
-      closeModal();
-      render();
-    });
-  }
-    function simplePlanForm(title,old,saveFn){
-    modal(title,area('Plan','plan',old?.plan||''),f=>{
-      let plan=f.get('plan').trim();
-      if(!plan)return;
-
-      saveFn(plan);
-      closeModal();
-      render();
+      save();closeModal();render();
     });
   }
 
   function downgradeForm(title,label,current,onApply){
     const available=Math.max(0,Math.floor(Number(current)||0));
-
-    if(!available){
-      alert('There are no points available to remove.');
-      return;
-    }
+    if(!available){alert('There are no points available to remove.');return;}
 
     modal(title,`
       <p class="note">Current ${esc(label)}: <b>${available}</b>. This change is manual and will not alter completed activity records.</p>
@@ -1277,32 +1138,17 @@
       <p class="formhint">Current overall XP: ${state.xp}.</p>
     `,f=>{
       let amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
-
-      if(amount<=0){
-        alert('Enter an amount greater than zero.');
-        return;
-      }
-
-      let xp=f.get('removeXP')==='yes'
-        ?Math.max(0,Math.min(state.xp,Math.floor(Number(f.get('xpAmount')||0))))
-        :0;
-
+      if(amount<=0){alert('Enter an amount greater than zero.');return;}
+      let xp=f.get('removeXP')==='yes'?Math.max(0,Math.min(state.xp,Math.floor(Number(f.get('xpAmount')||0)))):0;
       onApply(amount);
       state.xp=Math.max(0,state.xp-xp);
-
-      save();
-      closeModal();
-      render();
+      save();closeModal();render();
     });
   }
 
   function downgradeXPForm(){
     let available=Math.max(0,Math.floor(Number(state.xp)||0));
-
-    if(!available){
-      alert('There is no XP available to remove.');
-      return;
-    }
+    if(!available){alert('There is no XP available to remove.');return;}
 
     modal('Downgrade Overall XP',`
       <p class="note">Current overall XP: <b>${available}</b>.</p>
@@ -1310,25 +1156,34 @@
       <p class="formhint">Removing XP can also lower your Player Level.</p>
     `,f=>{
       let amount=Math.max(0,Math.min(available,Math.floor(Number(f.get('amount')||0))));
-
-      if(amount<=0){
-        alert('Enter an amount greater than zero.');
-        return;
-      }
-
+      if(amount<=0){alert('Enter an amount greater than zero.');return;}
       state.xp=Math.max(0,state.xp-amount);
-      save();
-      closeModal();
-      render();
+      save();closeModal();render();
+    });
+  }
+
+  function simplePlanForm(title,old,saveFn){
+    modal(title,`
+      ${area('Plan','plan',old?.plan||'')}
+      ${hangoutDateField(old?.dueDate||'')}
+    `,f=>{
+      let plan=f.get('plan').trim();
+      let dueDate=String(f.get('dueDate')||'');
+      if(!plan)return;
+      if(!dueDate){alert('Choose a scheduled date for this hangout.');return;}
+      saveFn(plan,dueDate);
+      closeModal();render();
     });
   }
 
   function completeHangoutForm(c,h){
+    if(!c||!h||h.completedAt||!canCompleteHangout(h)){
+      alert('This hangout can only be completed on its scheduled date.');
+      return;
+    }
+
     modal('Complete Hangout',`
-      <div class="panel">
-        <b>PLAN</b>
-        <p class="text-content">${esc(h.plan)}</p>
-      </div>
+      <div class="panel"><b>PLAN</b><p class="text-content">${esc(h.plan)}</p><div class="note">Scheduled: ${esc(h.dueDate?dateLabel(h.dueDate):'No date')}</div></div>
       ${area('What happened','what',h.whatHappened||'')}
       ${field('Confidant points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
       ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
@@ -1339,38 +1194,35 @@
       let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
       let rewards=readTrainRewards(f);
 
-      if(!h.completedAt){
-        c.progressPoints+=points;
-        state.xp+=xp;
-      }else{
-        c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+points);
-        state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
-      }
-
-      const applied=applyTrainRewardsChange(h.trainRewards,rewards);
+      c.progressPoints+=points;
+      state.xp+=xp;
+      const applied=applyTrainRewardsChange({},rewards);
 
       Object.assign(h,{
         whatHappened:f.get('what').trim(),
         pointsEarned:points,
         xpEarned:xp,
         trainRewards:applied,
-        completedAt:h.completedAt||new Date().toISOString()
+        completedAt:new Date().toISOString()
       });
 
-      save();
-      closeModal();
-      render();
+      save();closeModal();render();
     });
   }
 
   function completeGroupHangoutForm(g,h){
+    if(!g||!h||h.completedAt||!canCompleteHangout(h)){
+      alert('This group hangout can only be completed on its scheduled date.');
+      return;
+    }
+
     let names=g.members.map(m=>state.confidants.find(c=>c.id===m.confidantID)?.name||'Unknown').join(', ');
 
     modal('Complete Group Hangout',`
       <div class="panel">
-        <b>PLAN</b>
-        <p class="text-content">${esc(h.plan)}</p>
+        <b>PLAN</b><p class="text-content">${esc(h.plan)}</p>
         <div class="note">Members: ${esc(names)}</div>
+        <div class="note">Scheduled: ${esc(h.dueDate?dateLabel(h.dueDate):'No date')}</div>
       </div>
       ${area('What happened','what',h.whatHappened||'')}
       <div class="fieldrow">
@@ -1386,44 +1238,124 @@
       let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
       let rewards=readTrainRewards(f);
 
-      if(!h.completedAt){
-        g.progressPoints+=gp;
-        g.members.forEach(m=>{
-          let c=state.confidants.find(x=>x.id===m.confidantID);
-          if(c)c.progressPoints+=ip;
-        });
-        state.xp+=xp;
-      }else{
-        g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);
-        g.members.forEach(m=>{
-          let c=state.confidants.find(x=>x.id===m.confidantID);
-          if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);
-        });
-        state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
-      }
+      g.progressPoints+=gp;
+      g.members.forEach(m=>{
+        let c=state.confidants.find(x=>x.id===m.confidantID);
+        if(c)c.progressPoints+=ip;
+      });
+      state.xp+=xp;
 
-      const applied=applyTrainRewardsChange(h.trainRewards,rewards);
-
+      const applied=applyTrainRewardsChange({},rewards);
       Object.assign(h,{
         whatHappened:f.get('what').trim(),
         groupPointsEarned:gp,
         individualPointsEarned:ip,
         xpEarned:xp,
         trainRewards:applied,
-        completedAt:h.completedAt||new Date().toISOString()
+        completedAt:new Date().toISOString()
       });
 
-      save();
-      closeModal();
-      render();
+      save();closeModal();render();
+    });
+  }
+
+  function editHangoutForm(c,h){
+    if(!c||!h)return;
+
+    modal(h.completedAt?'Edit Completed Hangout':'Edit Hangout Plan',`
+      ${field('Plan','plan',h.plan)}
+      ${hangoutDateField(h.dueDate||'')}
+      ${h.completedAt?`
+        ${area('What happened','what',h.whatHappened||'')}
+        ${field('Points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
+        ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
+        ${trainRewardFields(h.trainRewards)}
+      `:''}
+    `,f=>{
+      let plan=f.get('plan').trim();
+      let dueDate=String(f.get('dueDate')||'');
+      if(!plan)return;
+      if(!dueDate){alert('Choose a scheduled date for this hangout.');return;}
+
+      if(h.completedAt){
+        let pts=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
+        let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
+        let rewards=readTrainRewards(f);
+
+        c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+pts);
+        state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
+        const applied=applyTrainRewardsChange(h.trainRewards,rewards);
+
+        Object.assign(h,{
+          plan,dueDate,
+          whatHappened:f.get('what').trim(),
+          pointsEarned:pts,xpEarned:xp,trainRewards:applied
+        });
+      }else{
+        Object.assign(h,{plan,dueDate});
+      }
+
+      save();closeModal();render();
+    });
+  }
+
+  function editGroupHangoutForm(g,h){
+    if(!g||!h)return;
+
+    modal(h.completedAt?'Edit Completed Group Hangout':'Edit Group Hangout Plan',`
+      ${field('Plan','plan',h.plan)}
+      ${hangoutDateField(h.dueDate||'')}
+      ${h.completedAt?`
+        ${area('What happened','what',h.whatHappened||'')}
+        <div class="fieldrow">
+          ${field('Group points','gp',h.groupPointsEarned||0,'number','min="0" max="500" step="1"')}
+          ${field('Points for each member','ip',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
+        </div>
+        ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
+        ${trainRewardFields(h.trainRewards)}
+      `:''}
+    `,f=>{
+      let plan=f.get('plan').trim();
+      let dueDate=String(f.get('dueDate')||'');
+      if(!plan)return;
+      if(!dueDate){alert('Choose a scheduled date for this hangout.');return;}
+
+      if(h.completedAt){
+        let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('gp')||0))));
+        let ip=Math.max(0,Math.min(500,Math.floor(Number(f.get('ip')||0))));
+        let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
+        let rewards=readTrainRewards(f);
+
+        g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);
+        g.members.forEach(m=>{
+          let c=byId(state.confidants,m.confidantID);
+          if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);
+        });
+        state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
+
+        const applied=applyTrainRewardsChange(h.trainRewards,rewards);
+        Object.assign(h,{
+          plan,dueDate,
+          whatHappened:f.get('what').trim(),
+          groupPointsEarned:gp,
+          individualPointsEarned:ip,
+          xpEarned:xp,
+          trainRewards:applied
+        });
+      }else{
+        Object.assign(h,{plan,dueDate});
+      }
+
+      save();closeModal();render();
     });
   }
 
   /* CALENDAR */
-  function calendarEvents(date){
+  function calendarEvents(date,includeFlexible=false){
     const events=[];
 
     state.tasks.forEach(a=>{
+      // Dated tasks and selected-weekday tasks appear as calendar chips.
       if(a.dueDate===date){
         events.push({kind:'Task',item:a,weeklyOccurrence:false});
       }
@@ -1431,18 +1363,14 @@
 
     state.tasks.forEach(a=>{
       if(!isSpecificWeekdayTask(a))return;
-
       const weekday=new Date(dateUTC(date)).getUTCDay();
-
       if(a.weekdays.includes(weekday)&&!events.some(e=>e.kind==='Task'&&e.item.id===a.id)){
         events.push({kind:'Task',item:a,weeklyOccurrence:true});
       }
     });
 
     state.missions.forEach(a=>{
-      if(a.dueDate===date){
-        events.push({kind:'Mission',item:a,weeklyOccurrence:false});
-      }
+      if(a.dueDate===date)events.push({kind:'Mission',item:a,weeklyOccurrence:false});
     });
 
     state.confidants.forEach(c=>{
@@ -1451,7 +1379,33 @@
           events.push({kind:'Confidant Task',item:t,confidant:c,weeklyOccurrence:false});
         }
       });
+
+      (c.hangouts||[]).forEach(h=>{
+        if(h.dueDate===date){
+          events.push({kind:'Hangout',item:h,confidant:c,weeklyOccurrence:false});
+        }
+      });
     });
+
+    state.groups.forEach(g=>{
+      (g.hangouts||[]).forEach(h=>{
+        if(h.dueDate===date){
+          events.push({kind:'Group Hangout',item:h,group:g,weeklyOccurrence:false});
+        }
+      });
+    });
+
+    if(includeFlexible){
+      // Flexible recurring tasks are shown in the selected-date detail only.
+      // They are intentionally excluded from the month-grid day chips.
+      state.tasks.forEach(a=>{
+        if(!a.dueDate&&['Daily','Weekly'].includes(a.recurrence)&&!isSpecificWeekdayTask(a)){
+          if(!events.some(e=>e.kind==='Task'&&e.item.id===a.id)){
+            events.push({kind:'Task',item:a,weeklyOccurrence:false,flexible:true});
+          }
+        }
+      });
+    }
 
     return events;
   }
@@ -1467,7 +1421,6 @@
   function calendarPage(){
     let y=calendarCursor.getFullYear();
     let m=calendarCursor.getMonth();
-
     let monthStart=new Date(y,m,1);
     let startOffset=monthStart.getDay();
     let gridStart=new Date(y,m,1-startOffset);
@@ -1476,11 +1429,9 @@
     for(let i=0;i<42;i++){
       let d=new Date(gridStart);
       d.setDate(d.getDate()+i);
-
       let iso=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-
       let outside=d.getMonth()!==m;
-      let events=calendarEvents(iso);
+      let events=calendarEvents(iso,false);
       let tags=tagsOn(iso);
       let today=iso===todayISO();
       let selected=iso===calendarSelectedDate;
@@ -1488,30 +1439,20 @@
       cells+=`
         <button class="calendar-day ${outside?'outside':''} ${today?'today':''} ${selected?'selected':''}" data-calendar-date="${iso}">
           <div class="day-number">${d.getDate()}</div>
-
-          ${tags.slice(0,2).map(t=>`
-            <span class="calendar-chip tag" style="background:${esc(t.color||'#a78bfa')}">${esc(t.name)}</span>
-          `).join('')}
-
+          ${tags.slice(0,2).map(t=>`<span class="calendar-chip tag" style="background:${esc(t.color||'#a78bfa')}">${esc(t.name)}</span>`).join('')}
           ${events.slice(0,2).map(ev=>`
-            <span class="calendar-chip ${overdue(ev.item)?'overdue-chip':'event'}" title="${esc(ev.item.title)}">
-              ${ev.kind==='Mission'?'◆':ev.kind==='Confidant Task'?'◉':'●'} ${esc(ev.item.title)}
+            <span class="calendar-chip ${ev.kind==='Hangout'||ev.kind==='Group Hangout'?'event':overdue(ev.item)?'overdue-chip':'event'}" title="${esc(ev.item.title||ev.item.plan)}">
+              ${ev.kind==='Mission'?'◆':ev.kind==='Confidant Task'?'◉':ev.kind==='Hangout'?'♥':ev.kind==='Group Hangout'?'★':'●'} ${esc(ev.item.title||ev.item.plan)}
             </span>
           `).join('')}
-
-          ${(tags.length+events.length>4)?`
-            <span class="calendar-more">+${tags.length+events.length-4} more</span>
-          `:''}
-        </button>
-      `;
+          ${(tags.length+events.length>4)?`<span class="calendar-more">+${tags.length+events.length-4} more</span>`:''}
+        </button>`;
     }
 
-    return `
-      <div class="topline">
-        <h2>Calendar</h2>
-        <button class="btn tiny" data-add-calendar-tag>+ Add date tag</button>
-      </div>
+    const selectedEvents=calendarEvents(calendarSelectedDate,true);
 
+    return `
+      <div class="topline"><h2>Calendar</h2><button class="btn tiny" data-add-calendar-tag>+ Add date tag</button></div>
       <div class="calendar-toolbar">
         <div class="actions" style="margin:0">
           <button class="btn tiny secondary" data-calendar-prev>‹</button>
@@ -1520,32 +1461,22 @@
         </div>
         <div class="calendar-heading">${esc(monthTitle(calendarCursor))}</div>
       </div>
-
       <div class="calendar-weekdays">
-        <div>Sun</div>
-        <div>Mon</div>
-        <div>Tue</div>
-        <div>Wed</div>
-        <div>Thu</div>
-        <div>Fri</div>
-        <div>Sat</div>
+        <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
       </div>
-
       <div class="calendar-grid">${cells}</div>
-
       <div class="calendar-legend">
-        <span class="pill">● Task / weekly task</span>
+        <span class="pill">● Task / weekly weekday task</span>
         <span class="pill">◉ Confidant task deadline</span>
         <span class="pill">◆ Mission deadline</span>
+        <span class="pill">♥ Hangout</span>
+        <span class="pill">★ Group hangout</span>
         <span class="pill">Colored label = date tag</span>
       </div>
 
       <div class="panel">
         <div class="topline">
-          <div>
-            <h3>Selected date</h3>
-            <div class="sub small">${esc(dateLabel(calendarSelectedDate))}</div>
-          </div>
+          <div><h3>Selected date</h3><div class="sub small">${esc(dateLabel(calendarSelectedDate))}</div></div>
           <button class="btn tiny secondary" data-add-calendar-tag>+ Add tag</button>
         </div>
 
@@ -1560,32 +1491,39 @@
           </article>
         `).join('')||'<p class="empty">No tags on this date.</p>'}
 
-        ${calendarEvents(calendarSelectedDate).map(ev=>`
-          <article class="item">
-            <b>${ev.kind==='Mission'?'Mission':ev.kind==='Confidant Task'?'Confidant task':'Task'}: ${esc(ev.item.title)}</b>
-            <div class="sub small">
-              ${ev.item.priority?esc(ev.item.priority)+' priority · ':''}
-              ${ev.weeklyOccurrence?'Weekly occurrence':isDone(ev.item)?'Completed':'Deadline'}
-              ${overdue(ev.item)?' · OVERDUE':''}
-            </div>
-            <div class="actions">
-              ${ev.kind==='Confidant Task'
-                ?`<button class="btn tiny secondary" data-calendar-confidant-task="${ev.confidant.id}">Open Confidant</button>`
-                :`<button class="btn tiny secondary" data-calendar-event="${ev.kind}" data-id="${ev.item.id}">Open ${ev.kind.toLowerCase()}</button>`}
-            </div>
-          </article>
-        `).join('')||'<p class="empty">No task or mission deadlines on this date.</p>'}
+        ${selectedEvents.map(ev=>{
+          const isHangout=ev.kind==='Hangout'||ev.kind==='Group Hangout';
+          const title=ev.item.title||ev.item.plan||'';
+          const done=isHangout?!!ev.item.completedAt:isDone(ev.item);
+          const flexible=!!ev.flexible;
+          return `
+            <article class="item">
+              <b>${ev.kind==='Mission'?'Mission':ev.kind==='Confidant Task'?'Confidant task':ev.kind==='Hangout'?'Hangout':ev.kind==='Group Hangout'?'Group hangout':'Task'}: ${esc(title)}</b>
+              <div class="sub small">
+                ${ev.item.priority?esc(ev.item.priority)+' priority · ':''}
+                ${flexible?(ev.item.recurrence+' · Flexible schedule'):ev.weeklyOccurrence?'Weekly occurrence':done?'Completed':isHangout?'Scheduled hangout':'Deadline'}
+                ${overdue(ev.item)?' · OVERDUE':''}
+                ${isHangout&&done?' · Completed':''}
+              </div>
+              <div class="actions">
+                ${ev.kind==='Confidant Task'
+                  ?`<button class="btn tiny secondary" data-calendar-confidant-task="${ev.confidant.id}">Open Confidant</button>`
+                  :ev.kind==='Hangout'
+                    ?`<button class="btn tiny secondary" data-calendar-hangout="${ev.confidant.id}" data-id="${ev.item.id}">Open hangout</button>`
+                    :ev.kind==='Group Hangout'
+                      ?`<button class="btn tiny secondary" data-calendar-group-hangout="${ev.group.id}" data-id="${ev.item.id}">Open group hangout</button>`
+                      :`<button class="btn tiny secondary" data-calendar-event="${ev.kind}" data-id="${ev.item.id}">Open ${ev.kind.toLowerCase()}</button>`}
+              </div>
+            </article>`;
+        }).join('')||'<p class="empty">No tasks, missions, or hangouts on this date.</p>'}
+
+        <p class="note">Daily and ordinary Weekly tasks are listed here as flexible tasks. They do not create calendar-day chips. An ordinary Weekly task can be completed once on any day during its week.</p>
       </div>
     `;
   }
 
   function calendarTagForm(tag){
-    let t=tag||{
-      name:'',
-      color:'#a78bfa',
-      startDate:calendarSelectedDate,
-      endDate:calendarSelectedDate
-    };
+    let t=tag||{name:'',color:'#a78bfa',startDate:calendarSelectedDate,endDate:calendarSelectedDate};
 
     modal(`${tag?'Edit':'Add'} Calendar Tag`,`
       ${field('Tag name','name',t.name)}
@@ -1597,43 +1535,22 @@
       </div>
       <p class="formhint">This colored tag will appear on every date in the selected range.</p>
     `,f=>{
-      let name=f.get('name').trim();
-      let start=f.get('startDate');
-      let end=f.get('endDate');
-
+      let name=f.get('name').trim(),start=f.get('startDate'),end=f.get('endDate');
       if(!name||!start||!end)return;
+      if(start>end){alert('The end date must be the same as or later than the start date.');return;}
 
-      if(start>end){
-        alert('The end date must be the same as or later than the start date.');
-        return;
-      }
-
-      let data={
-        id:t.id||uid(),
-        name,
-        color:f.get('color')||'#a78bfa',
-        startDate:start,
-        endDate:end
-      };
-
+      let data={id:t.id||uid(),name,color:f.get('color')||'#a78bfa',startDate:start,endDate:end};
       let i=state.calendarTags.findIndex(x=>x.id===data.id);
-
-      if(i<0)state.calendarTags.push(data);
-      else state.calendarTags[i]=data;
-
+      if(i<0)state.calendarTags.push(data);else state.calendarTags[i]=data;
       calendarSelectedDate=start;
-      save();
-      closeModal();
-      render();
+      save();closeModal();render();
     });
   }
-
-  function settingsPage(){
+    function settingsPage(){
     return `
       <div class="panel">
         <h2>Appearance</h2>
         <p class="note">Choose the main accent color for Phantom Life. Your choice is saved on this device.</p>
-
         <div class="swatches">
           ${Object.entries(THEMES).map(([key,t])=>`
             <button type="button" class="swatch ${state.theme===key?'active':''}" data-theme="${key}">
@@ -1683,19 +1600,13 @@
     if(activeConfidant){
       let c=state.confidants.find(x=>x.id===activeConfidant);
       if(!c)activeConfidant=null;
-      else{
-        view.innerHTML=confProfile(c);
-        return;
-      }
+      else{view.innerHTML=confProfile(c);return;}
     }
 
     if(activeGroup){
       let g=state.groups.find(x=>x.id===activeGroup);
       if(!g)activeGroup=null;
-      else{
-        view.innerHTML=groupProfile(g);
-        return;
-      }
+      else{view.innerHTML=groupProfile(g);return;}
     }
 
     view.innerHTML=
@@ -1718,36 +1629,21 @@
     if(!b)return;
 
     if(b.dataset.theme&&THEMES[b.dataset.theme]){
-      state.theme=b.dataset.theme;
-      save();
-      applyTheme();
-      render();
-      return;
+      state.theme=b.dataset.theme;save();applyTheme();render();return;
     }
 
     if(b.dataset.tab){
-      tab=b.dataset.tab;
-      activeConfidant=null;
-      activeGroup=null;
-      render();
-      return;
+      tab=b.dataset.tab;activeConfidant=null;activeGroup=null;render();return;
     }
 
-    if(b.dataset.addActivity){
-      activityForm(b.dataset.addActivity);
-      return;
-    }
+    if(b.dataset.addActivity){activityForm(b.dataset.addActivity);return;}
 
     if(b.dataset.editActivity){
       let list=b.dataset.editActivity==='Task'?state.tasks:state.missions;
-      activityForm(b.dataset.editActivity,byId(list,b.dataset.id));
-      return;
+      activityForm(b.dataset.editActivity,byId(list,b.dataset.id));return;
     }
 
-    if(b.dataset.deleteActivity){
-      deleteActivity(b.dataset.deleteActivity,b.dataset.id);
-      return;
-    }
+    if(b.dataset.deleteActivity){deleteActivity(b.dataset.deleteActivity,b.dataset.id);return;}
 
     if(b.dataset.openTaskDetails){
       const a=byId(state.tasks,b.dataset.id);
@@ -1766,138 +1662,91 @@
     }
 
     if(b.dataset.completeWeekday){
-      completeActivity('Task',b.dataset.id,Number(b.dataset.completeWeekday));
-      return;
-    }
-    if(b.dataset.completeStep){
-      completeActivity('Task',b.dataset.id,null,Number(b.dataset.completeStep));
-      return;
+      completeActivity('Task',b.dataset.id,Number(b.dataset.completeWeekday));return;
     }
 
-    if(b.dataset.cancelActivity){
-      cancelActivityThisTime(b.dataset.cancelActivity);
-      return;
+    if(b.dataset.completeStep){
+      completeActivity('Task',b.dataset.id,null,Number(b.dataset.completeStep));return;
     }
+
+    if(b.dataset.cancelActivity){cancelActivityThisTime(b.dataset.cancelActivity);return;}
 
     if(b.dataset.completeActivity){
-      completeActivity(b.dataset.completeActivity,b.dataset.id);
-      return;
+      completeActivity(b.dataset.completeActivity,b.dataset.id);return;
     }
 
     if(b.dataset.openMission){
       tab='missions';
-      activityForm('Mission',byId(state.missions,b.dataset.openMission));
-      return;
+      activityForm('Mission',byId(state.missions,b.dataset.openMission));return;
     }
 
-    if(b.hasAttribute('data-downgrade-xp')){
-      downgradeXPForm();
-      return;
-    }
+    if(b.hasAttribute('data-downgrade-xp')){downgradeXPForm();return;}
 
     if(b.dataset.downgradeStat){
       let n=b.dataset.downgradeStat;
       let x=state.stats[n]||{level:1,train:0};
-
       downgradeForm(`Downgrade ${n}`,`${n} Train`,x.train||0,a=>{
-        x.train=Math.max(0,Number(x.train||0)-a);
-        state.stats[n]=x;
+        x.train=Math.max(0,Number(x.train||0)-a);state.stats[n]=x;
       });
       return;
     }
 
     if(b.dataset.downgradeConf){
       let c=byId(state.confidants,b.dataset.downgradeConf);
-
-      if(c){
-        downgradeForm(`Downgrade ${c.name}`,`${c.name} Confidant points`,c.progressPoints,a=>{
-          c.progressPoints=Math.max(0,Number(c.progressPoints||0)-a);
-        });
-      }
+      if(c)downgradeForm(`Downgrade ${c.name}`,`${c.name} Confidant points`,c.progressPoints,a=>{
+        c.progressPoints=Math.max(0,Number(c.progressPoints||0)-a);
+      });
       return;
     }
 
     if(b.dataset.downgradeGroup){
       let g=byId(state.groups,b.dataset.downgradeGroup);
-
-      if(g){
-        downgradeForm(`Downgrade ${g.name}`,`${g.name} group points`,g.progressPoints,a=>{
-          g.progressPoints=Math.max(0,Number(g.progressPoints||0)-a);
-        });
-      }
+      if(g)downgradeForm(`Downgrade ${g.name}`,`${g.name} group points`,g.progressPoints,a=>{
+        g.progressPoints=Math.max(0,Number(g.progressPoints||0)-a);
+      });
       return;
     }
 
-    if(b.hasAttribute('data-add-confidant')){
-      confidantForm(null);
-      return;
-    }
+    if(b.hasAttribute('data-add-confidant')){confidantForm(null);return;}
 
-    if(b.dataset.editConf){
-      confidantForm(byId(state.confidants,b.dataset.editConf));
-      return;
-    }
+    if(b.dataset.editConf){confidantForm(byId(state.confidants,b.dataset.editConf));return;}
 
     if(b.dataset.deleteConf){
       if(confirm('Delete this Confidant? Groups will no longer include this member.')){
         state.confidants=state.confidants.filter(c=>c.id!==b.dataset.deleteConf);
         state.groups.forEach(g=>g.members=g.members.filter(m=>m.confidantID!==b.dataset.deleteConf));
-        save();
-        render();
+        save();render();
       }
       return;
     }
 
-    if(b.dataset.openConf){
-      activeConfidant=b.dataset.openConf;
-      render();
-      return;
-    }
+    if(b.dataset.openConf){activeConfidant=b.dataset.openConf;render();return;}
 
-    if(b.hasAttribute('data-back-conf')){
-      activeConfidant=null;
-      render();
-      return;
-    }
+    if(b.hasAttribute('data-back-conf')){activeConfidant=null;render();return;}
 
-    if(b.hasAttribute('data-add-group')){
-      groupForm(null);
-      return;
-    }
+    if(b.hasAttribute('data-add-group')){groupForm(null);return;}
 
-    if(b.dataset.editGroup){
-      groupForm(byId(state.groups,b.dataset.editGroup));
-      return;
-    }
+    if(b.dataset.editGroup){groupForm(byId(state.groups,b.dataset.editGroup));return;}
 
     if(b.dataset.deleteGroup){
       if(confirm('Delete this group?')){
         state.groups=state.groups.filter(g=>g.id!==b.dataset.deleteGroup);
-        save();
-        render();
+        save();render();
       }
       return;
     }
 
-    if(b.dataset.openGroup){
-      activeGroup=b.dataset.openGroup;
-      render();
-      return;
-    }
+    if(b.dataset.openGroup){activeGroup=b.dataset.openGroup;render();return;}
 
-    if(b.hasAttribute('data-back-group')){
-      activeGroup=null;
-      render();
-      return;
-    }
+    if(b.hasAttribute('data-back-group')){activeGroup=null;render();return;}
 
     if(b.dataset.addHangout){
       let c=byId(state.confidants,b.dataset.addHangout);
+      if(!c)return;
 
-      simplePlanForm('Plan Hangout',null,plan=>{
+      simplePlanForm('Plan Hangout',null,(plan,dueDate)=>{
         c.hangouts.push({
-          id:uid(),
-          plan,
+          id:uid(),plan,dueDate,
           whatHappened:'',
           pointsEarned:0,
           xpEarned:0,
@@ -1912,69 +1761,31 @@
 
     if(b.dataset.editHangout){
       let c=byId(state.confidants,b.dataset.editHangout);
-      let h=byId(c.hangouts,b.dataset.id);
-
-      if(h.completedAt){
-        modal('Edit Completed Hangout',`
-          ${field('Plan','plan',h.plan)}
-          ${area('What happened','what',h.whatHappened)}
-          ${field('Points earned','points',h.pointsEarned||0,'number','min="0" max="500" step="1"')}
-          ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
-          ${trainRewardFields(h.trainRewards)}
-        `,f=>{
-          let pts=Math.max(0,Math.min(500,Math.floor(Number(f.get('points')||0))));
-          let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
-          let rewards=readTrainRewards(f);
-
-          c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0)+pts);
-          state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
-
-          const applied=applyTrainRewardsChange(h.trainRewards,rewards);
-
-          Object.assign(h,{
-            plan:f.get('plan').trim(),
-            whatHappened:f.get('what').trim(),
-            pointsEarned:pts,
-            xpEarned:xp,
-            trainRewards:applied
-          });
-
-          save();
-          closeModal();
-          render();
-        });
-      }else{
-        modal('Edit Hangout Plan',area('Plan','plan',h.plan),f=>{
-          if(f.get('plan').trim())h.plan=f.get('plan').trim();
-          save();
-          closeModal();
-          render();
-        });
-      }
+      let h=c?byId(c.hangouts,b.dataset.id):null;
+      if(c&&h)editHangoutForm(c,h);
       return;
     }
 
     if(b.dataset.completeHangout){
       let c=byId(state.confidants,b.dataset.completeHangout);
-      completeHangoutForm(c,byId(c.hangouts,b.dataset.id));
+      let h=c?byId(c.hangouts,b.dataset.id):null;
+      if(c&&h)completeHangoutForm(c,h);
       return;
     }
 
     if(b.dataset.deleteHangout){
       let c=byId(state.confidants,b.dataset.deleteHangout);
+      if(!c)return;
 
       if(confirm('Delete this hangout?')){
         let h=byId(c.hangouts,b.dataset.id);
-
         if(h?.completedAt){
           c.progressPoints=Math.max(0,c.progressPoints-(h.pointsEarned||0));
           state.xp=Math.max(0,state.xp-(h.xpEarned||0));
           applyTrainRewardsChange(h.trainRewards,{});
         }
-
         c.hangouts=c.hangouts.filter(x=>x.id!==b.dataset.id);
-        save();
-        render();
+        save();render();
       }
       return;
     }
@@ -2000,24 +1811,22 @@
         if(t.isCompleted){
           const points=Math.max(0,Number(t.pointsEarned??1));
           const xp=Math.max(0,Number(t.xpEarned??10));
-
           c.progressPoints=Math.max(0,Number(c.progressPoints||0)-points);
           state.xp=Math.max(0,Number(state.xp||0)-xp);
         }
-
         c.tasks=c.tasks.filter(x=>x.id!==b.dataset.id);
-        save();
-        render();
+        save();render();
       }
       return;
     }
-        if(b.dataset.addGroupHangout){
-      let g=byId(state.groups,b.dataset.addGroupHangout);
 
-      simplePlanForm('Plan Group Hangout',null,plan=>{
+    if(b.dataset.addGroupHangout){
+      let g=byId(state.groups,b.dataset.addGroupHangout);
+      if(!g)return;
+
+      simplePlanForm('Plan Group Hangout',null,(plan,dueDate)=>{
         g.hangouts.push({
-          id:uid(),
-          plan,
+          id:uid(),plan,dueDate,
           whatHappened:'',
           groupPointsEarned:0,
           individualPointsEarned:0,
@@ -2033,85 +1842,35 @@
 
     if(b.dataset.editGroupHangout){
       let g=byId(state.groups,b.dataset.editGroupHangout);
-      let h=byId(g.hangouts,b.dataset.id);
-
-      if(h.completedAt){
-        modal('Edit Completed Group Hangout',`
-          ${field('Plan','plan',h.plan)}
-          ${area('What happened','what',h.whatHappened)}
-          <div class="fieldrow">
-            ${field('Group points','gp',h.groupPointsEarned||0,'number','min="0" max="500" step="1"')}
-            ${field('Points for each member','ip',h.individualPointsEarned||0,'number','min="0" max="500" step="1"')}
-          </div>
-          ${field('Overall XP reward','xpEarned',h.xpEarned||0,'number','min="0" max="1000" step="1"')}
-          ${trainRewardFields(h.trainRewards)}
-        `,f=>{
-          let gp=Math.max(0,Math.min(500,Math.floor(Number(f.get('gp')||0))));
-          let ip=Math.max(0,Math.min(500,Math.floor(Number(f.get('ip')||0))));
-          let xp=Math.max(0,Math.min(1000,Math.floor(Number(f.get('xpEarned')||0))));
-          let rewards=readTrainRewards(f);
-
-          g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0)+gp);
-
-          g.members.forEach(m=>{
-            let c=byId(state.confidants,m.confidantID);
-            if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0)+ip);
-          });
-
-          state.xp=Math.max(0,state.xp-(h.xpEarned||0)+xp);
-
-          const applied=applyTrainRewardsChange(h.trainRewards,rewards);
-
-          Object.assign(h,{
-            plan:f.get('plan').trim(),
-            whatHappened:f.get('what').trim(),
-            groupPointsEarned:gp,
-            individualPointsEarned:ip,
-            xpEarned:xp,
-            trainRewards:applied
-          });
-
-          save();
-          closeModal();
-          render();
-        });
-      }else{
-        modal('Edit Group Hangout Plan',area('Plan','plan',h.plan),f=>{
-          if(f.get('plan').trim())h.plan=f.get('plan').trim();
-          save();
-          closeModal();
-          render();
-        });
-      }
+      let h=g?byId(g.hangouts,b.dataset.id):null;
+      if(g&&h)editGroupHangoutForm(g,h);
       return;
     }
 
     if(b.dataset.completeGroupHangout){
       let g=byId(state.groups,b.dataset.completeGroupHangout);
-      completeGroupHangoutForm(g,byId(g.hangouts,b.dataset.id));
+      let h=g?byId(g.hangouts,b.dataset.id):null;
+      if(g&&h)completeGroupHangoutForm(g,h);
       return;
     }
 
     if(b.dataset.deleteGroupHangout){
       let g=byId(state.groups,b.dataset.deleteGroupHangout);
-      let h=byId(g.hangouts,b.dataset.id);
+      let h=g?byId(g.hangouts,b.dataset.id):null;
+      if(!g)return;
 
       if(confirm('Delete this group hangout?')){
         if(h?.completedAt){
           g.progressPoints=Math.max(0,g.progressPoints-(h.groupPointsEarned||0));
-
           g.members.forEach(m=>{
             let c=byId(state.confidants,m.confidantID);
             if(c)c.progressPoints=Math.max(0,c.progressPoints-(h.individualPointsEarned||0));
           });
-
           state.xp=Math.max(0,state.xp-(h.xpEarned||0));
           applyTrainRewardsChange(h.trainRewards,{});
         }
-
         g.hangouts=g.hangouts.filter(x=>x.id!==b.dataset.id);
-        save();
-        render();
+        save();render();
       }
       return;
     }
@@ -2119,42 +1878,39 @@
     /* CALENDAR CONTROLS */
 
     if(b.hasAttribute('data-calendar-prev')){
-      calendarCursor.setMonth(calendarCursor.getMonth()-1);
-      render();
-      return;
+      calendarCursor.setMonth(calendarCursor.getMonth()-1);render();return;
     }
 
     if(b.hasAttribute('data-calendar-next')){
-      calendarCursor.setMonth(calendarCursor.getMonth()+1);
-      render();
-      return;
+      calendarCursor.setMonth(calendarCursor.getMonth()+1);render();return;
     }
 
     if(b.hasAttribute('data-calendar-today')){
-      calendarCursor=new Date();
-      calendarSelectedDate=todayISO();
-      render();
-      return;
+      calendarCursor=new Date();calendarSelectedDate=todayISO();render();return;
     }
 
     if(b.dataset.calendarDate){
-      calendarSelectedDate=b.dataset.calendarDate;
-      render();
-      return;
+      calendarSelectedDate=b.dataset.calendarDate;render();return;
     }
 
     if(b.dataset.calendarConfidantTask){
       activeConfidant=b.dataset.calendarConfidantTask;
-      activeGroup=null;
-      tab='confidants';
-      render();
-      return;
+      activeGroup=null;tab='confidants';render();return;
+    }
+
+    if(b.dataset.calendarHangout){
+      activeConfidant=b.dataset.calendarHangout;
+      activeGroup=null;tab='confidants';render();return;
+    }
+
+    if(b.dataset.calendarGroupHangout){
+      activeGroup=b.dataset.calendarGroupHangout;
+      activeConfidant=null;tab='confidants';render();return;
     }
 
     if(b.dataset.calendarEvent){
       let list=b.dataset.calendarEvent==='Task'?state.tasks:state.missions;
       let a=byId(list,b.dataset.id);
-
       if(a){
         tab=b.dataset.calendarEvent==='Task'?'tasks':'missions';
         activityForm(b.dataset.calendarEvent,a);
@@ -2162,21 +1918,16 @@
       return;
     }
 
-    if(b.hasAttribute('data-add-calendar-tag')){
-      calendarTagForm(null);
-      return;
-    }
+    if(b.hasAttribute('data-add-calendar-tag')){calendarTagForm(null);return;}
 
     if(b.dataset.editCalendarTag){
-      calendarTagForm(byId(state.calendarTags,b.dataset.editCalendarTag));
-      return;
+      calendarTagForm(byId(state.calendarTags,b.dataset.editCalendarTag));return;
     }
 
     if(b.dataset.deleteCalendarTag){
       if(confirm('Delete this calendar tag?')){
         state.calendarTags=state.calendarTags.filter(t=>t.id!==b.dataset.deleteCalendarTag);
-        save();
-        render();
+        save();render();
       }
       return;
     }
@@ -2200,8 +1951,7 @@
         state.xp=Math.max(0,Number(state.xp||0)-xp);
         delete t.pointsEarned;
         delete t.xpEarned;
-        save();
-        render();
+        save();render();
       }
     }
 
@@ -2210,7 +1960,6 @@
 
   async function exportBackup(){
     let password=prompt('Choose a password for this encrypted backup (at least 8 characters):');
-
     if(!password||password.length<8){
       alert('Use a password with at least 8 characters.');
       return;
@@ -2220,40 +1969,23 @@
       let enc=new TextEncoder();
       let salt=crypto.getRandomValues(new Uint8Array(16));
       let iv=crypto.getRandomValues(new Uint8Array(12));
-
       let km=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);
-
       let key=await crypto.subtle.deriveKey(
         {name:'PBKDF2',salt,iterations:250000,hash:'SHA-256'},
-        km,
-        {name:'AES-GCM',length:256},
-        false,
-        ['encrypt']
+        km,{name:'AES-GCM',length:256},false,['encrypt']
       );
-
-      let cipher=await crypto.subtle.encrypt(
-        {name:'AES-GCM',iv},
-        key,
-        enc.encode(JSON.stringify(state))
-      );
-
+      let cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(JSON.stringify(state)));
       let b64=a=>btoa(String.fromCharCode(...a));
-
       let payload={
         format:'phantom-life-encrypted-v1',
         salt:b64(salt),
         iv:b64(iv),
         data:b64(new Uint8Array(cipher))
       };
-
       let blob=new Blob([JSON.stringify(payload)],{type:'application/json'});
       let url=URL.createObjectURL(blob);
       let a=document.createElement('a');
-
-      a.href=url;
-      a.download='phantom-life-backup.json';
-      a.click();
-
+      a.href=url;a.download='phantom-life-backup.json';a.click();
       URL.revokeObjectURL(url);
     }catch(e){
       alert('Backup export failed: '+e.message);
@@ -2266,28 +1998,18 @@
 
     try{
       let p=JSON.parse(await file.text());
-
       if(p.format!=='phantom-life-encrypted-v1')throw Error('Invalid backup');
 
       let fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
       let enc=new TextEncoder();
-
       let km=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);
-
       let key=await crypto.subtle.deriveKey(
         {name:'PBKDF2',salt:fromB64(p.salt),iterations:250000,hash:'SHA-256'},
-        km,
-        {name:'AES-GCM',length:256},
-        false,
-        ['decrypt']
+        km,{name:'AES-GCM',length:256},false,['decrypt']
       );
-
       let plain=await crypto.subtle.decrypt(
-        {name:'AES-GCM',iv:fromB64(p.iv)},
-        key,
-        fromB64(p.data)
+        {name:'AES-GCM',iv:fromB64(p.iv)},key,fromB64(p.data)
       );
-
       let restored=JSON.parse(new TextDecoder().decode(plain));
 
       if(!restored||!Array.isArray(restored.confidants)||!Array.isArray(restored.groups)){
@@ -2295,11 +2017,9 @@
       }
 
       state={...fresh(),...restored};
-
       state.tasks=Array.isArray(state.tasks)?state.tasks:[];
       state.missions=Array.isArray(state.missions)?state.missions:[];
       state.calendarTags=Array.isArray(state.calendarTags)?state.calendarTags:[];
-
       state.confidants=Array.isArray(state.confidants)?state.confidants:[];
       state.groups=Array.isArray(state.groups)?state.groups:[];
 
@@ -2309,6 +2029,7 @@
         c.hangouts.forEach(h=>{
           h.xpEarned=Math.max(0,Number(h.xpEarned||0));
           h.trainRewards=cleanTrainRewards(h.trainRewards);
+          if(typeof h.dueDate!=='string')h.dueDate='';
         });
       });
 
@@ -2317,11 +2038,18 @@
         g.hangouts.forEach(h=>{
           h.xpEarned=Math.max(0,Number(h.xpEarned||0));
           h.trainRewards=cleanTrainRewards(h.trainRewards);
+          if(typeof h.dueDate!=='string')h.dueDate='';
         });
       });
 
-      state.stats=state.stats&&typeof state.stats==='object'?state.stats:{};
+      state.missions.forEach(a=>{
+        if(!['','Deadline',undefined,null].includes(a.recurrence)){
+          a.recurrence=a.dueDate?'Deadline':'';
+          delete a.weekdays;
+        }
+      });
 
+      state.stats=state.stats&&typeof state.stats==='object'?state.stats:{};
       STATS.forEach(s=>{
         let v=state.stats[s];
         state.stats[s]=v&&typeof v==='object'
@@ -2336,8 +2064,11 @@
       activeConfidant=null;
       activeGroup=null;
       tab='home';
+      calendarCursor=new Date();
+      calendarSelectedDate=todayISO();
 
       alert('Backup restored.');
+      applyTheme();
       render();
     }catch(e){
       alert('Could not restore backup. Check the password and file.');
