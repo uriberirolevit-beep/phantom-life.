@@ -1,4 +1,4 @@
-/* PHANTOM LIFE — expanded web edition v24 */
+/* PHANTOM LIFE — expanded web edition v23 */
 (() => {
   'use strict';
 
@@ -30,8 +30,7 @@
     missions:[],
     confidants:[],
     groups:[],
-    calendarTags:[],
-    school:{schoolDays:[1,2,3,4,5],subjects:[],timetable:{}}
+    calendarTags:[]
   });
 
   let state=fresh();
@@ -139,20 +138,6 @@
 
   state.xp=Math.max(0,Number(state.xp||0));
   state.theme=THEMES[state.theme]?state.theme:'purple';
-
-  state.school=state.school&&typeof state.school==='object'?state.school:{schoolDays:[1,2,3,4,5],subjects:[],timetable:{}};
-  state.school.schoolDays=Array.isArray(state.school.schoolDays)?state.school.schoolDays:[1,2,3,4,5];
-  state.school.subjects=Array.isArray(state.school.subjects)?state.school.subjects:[];
-  state.school.timetable=state.school.timetable&&typeof state.school.timetable==='object'?state.school.timetable:{};
-  state.school.subjects=state.school.subjects.map(s=>({
-    ...s,id:s.id||uid(),name:String(s.name||'Subject'),teacher:String(s.teacher||''),
-    homework:Array.isArray(s.homework)?s.homework:[],exams:Array.isArray(s.exams)?s.exams:[],studyDays:Array.isArray(s.studyDays)?s.studyDays:[]
-  }));
-  state.school.subjects.forEach(s=>{
-    s.homework=s.homework.map(t=>normalizeSchoolTask(t,false));
-    s.studyDays=s.studyDays.map(t=>normalizeSchoolTask(t,true));
-    s.exams=s.exams.map(x=>({...x,id:x.id||uid(),name:String(x.name||''),date:String(x.date||''),material:String(x.material||'')}));
-  });
 
   let tab='home',activeConfidant=null,activeGroup=null;
   let calendarCursor=new Date(),calendarSelectedDate=todayISO();
@@ -400,10 +385,6 @@
   .plan-task-list{margin-top:10px}
   .plan-task-controls{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
   .deadline-rule{font-size:11px;color:var(--muted);margin-top:5px}
-  .school-period{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
-  .school-period .period-subject{grid-column:1/-1}
-  .school-day-card{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
-  .school-calendar-event{border-left:3px solid var(--purple);padding:9px 10px;margin:8px 0;background:var(--panel2);border-radius:8px}
   @media(max-width:480px){
     #pl-app{padding-left:11px;padding-right:11px}
     .activity-main{display:block}
@@ -1050,7 +1031,21 @@
       `).join('');
       controls+=`<div class="completion-progress">${progress.steps.length} / ${required} completions.</div>`;
     }else{
-      const content=[
+      controls=`<button class="btn tiny" data-complete-plan-task="${mission.id}" data-task-id="${task.id}" ${canComplete?'':'disabled'}>Complete plan task</button>`;
+    }
+
+    if(!done&&!canComplete){
+      controls+=`<div class="completion-progress">${esc(deadlineRestrictionText(task))}</div>`;
+    }
+
+    return controls;
+  }
+
+  function missionDetailsDialog(mission){
+    if(!mission)return;
+
+    const planTasks=Array.isArray(mission.planTasks)?mission.planTasks:[];
+    const content=[
       {label:'Plan',value:mission.plan||''},
       {label:'Description',value:mission.description||''},
       {label:'What happened?',value:mission.whatHappened||''}
@@ -1189,7 +1184,7 @@
       }
 
       const deadlineType=normalizeDeadlineType(f.get('deadlineType'));
-      const multiComplete=selected!=='Weekly-specific'&&f.get('multiComplete')==='yes';
+      const multiComplete=f.get('multiComplete')==='yes';
       const requiredCompletions=multiComplete
         ?Math.max(2,Math.min(30,Math.floor(Number(f.get('requiredCompletions')||2))))
         :1;
@@ -2116,7 +2111,7 @@
       </div>
       <div class="calendar-grid">${cells}</div>
       <div class="calendar-legend">
- <span class="pill">● Task / weekly weekday task</span>
+        <span class="pill">● Task / weekly weekday task</span>
         <span class="pill">◉ Confidant task deadline</span>
         <span class="pill">◆ Mission deadline</span>
         <span class="pill">◇ Mission plan task deadline</span>
@@ -2237,218 +2232,6 @@
     });
   }
 
-  /* SCHOOL */
-  function normalizeSchoolTask(task,study=false){
-    const t=task&&typeof task==='object'?task:{};
-    const recurrence=['One-time','Daily','Weekly','Weekly-specific','Deadline'].includes(t.recurrence)?t.recurrence:'One-time';
-    return {
-      ...t,id:t.id||uid(),title:String(t.title||''),recurrence,
-      dueDate:String(t.dueDate||''),deadlineType:study?'OnDate':normalizeDeadlineType(t.deadlineType),
-      priority:['Low','Medium','High'].includes(t.priority)?t.priority:'Medium',
-      weekdays:Array.isArray(t.weekdays)?t.weekdays:[],
-      multiComplete:!!t.multiComplete,
-      requiredCompletions:t.multiComplete?Math.max(2,Math.min(30,Math.floor(Number(t.requiredCompletions||2)))):1,
-      completionCount:Math.max(0,Number(t.completionCount||0)),completionPeriod:String(t.completionPeriod||''),completedWeekdays:Array.isArray(t.completedWeekdays)?t.completedWeekdays:[],
-      isCompleted:!!t.isCompleted
-    };
-  }
-
-  function schoolPeriodKey(t){
-    if(t.recurrence==='Daily')return period('Daily');
-    if(t.recurrence==='Weekly'||t.recurrence==='Weekly-specific')return sundayWeekPeriod();
-    return 'once';
-  }
-
-  function schoolTaskCount(t){
-    if(['Daily','Weekly','Weekly-specific'].includes(t.recurrence)&&t.completionPeriod!==schoolPeriodKey(t))return 0;
-    return Math.max(0,Number(t.completionCount||0));
-  }
-
-  function schoolTaskDone(t){
-    if(t.recurrence==='Weekly-specific')return schoolTaskCount(t)>=Math.max(1,(t.weekdays||[]).length);
-    if(t.recurrence==='Daily'||t.recurrence==='Weekly')return schoolTaskCount(t)>=Math.max(1,Number(t.requiredCompletions||1));
-    return !!t.isCompleted;
-  }
-
-  function schoolTaskCanComplete(t,study=false){
-    if(t.recurrence==='Weekly-specific'){
-      const day=new Date().getDay();
-      return (t.weekdays||[]).includes(day)&&!(t.completionPeriod===schoolTaskPeriodKey(t)&&(t.completedWeekdays||[]).includes(day));
-    }
-    if(t.recurrence!=='Deadline'||!t.dueDate)return true;
-    if(study||normalizeDeadlineType(t.deadlineType)==='OnDate')return todayISO()===t.dueDate;
-    return todayISO()<=t.dueDate;
-  }
-
-  function schoolTaskForm(subject,kind,item=null,exam=null){
-    const study=kind==='Study Day';
-    const old=item||{title:study?`Study for ${exam?.name||'exam'}`:'',recurrence:study?'Deadline':'One-time',dueDate:study?(exam?.date||todayISO()):'',deadlineType:study?'OnDate':'UntilDate',priority:'Medium',weekdays:[],multiComplete:false,requiredCompletions:2,completionCount:0,examId:exam?.id||''};
-    const options=[
-      {value:'One-time',label:'One-time'},
-      {value:'Daily',label:'Daily'},
-      {value:'Weekly',label:'Weekly'},
-      {value:'Weekly-specific',label:'Weekly (specific weekdays)'},
-      {value:'Deadline',label:'Deadline'}
-    ];
-    const recurrence=study?'Deadline':old.recurrence;
-    modal(`${item?'Edit':'Add'} ${kind}`,`
-      ${field(`${kind} name`,'title',old.title||'')}
-      ${select('Frequency','recurrence',options,recurrence)}
-      <div id="school-task-deadline">${field('Due date','dueDate',old.dueDate||'','date')}
-        ${study?'<p class="formhint">Study days can only be completed on the selected date.</p>':deadlineTypeField(old.deadlineType||'UntilDate')}
-      </div>
-      <div id="school-weekdays" class="weekday-options">
-        <b>Repeat on these weekdays</b>
-        <div class="weekday-grid">${WEEKDAYS.map((d,i)=>`<div class="weekday-check"><input type="checkbox" name="schoolWeekday" value="${i}" ${(old.weekdays||[]).includes(i)?'checked':''}><label>${d}</label></div>`).join('')}</div>
-      </div>
-      ${select('Priority','priority',['Low','Medium','High'],old.priority||'Medium')}
-      <div class="weekday-options">
-        <label class="membercheck"><input type="checkbox" name="multiComplete" value="yes" ${old.multiComplete?'checked':''}><span>Require multiple completions</span></label>
-        ${field('Number of completions','requiredCompletions',old.requiredCompletions||2,'number','min="2" max="30" step="1"')}
-      </div>
-    `,f=>{
-      const title=String(f.get('title')||'').trim();if(!title)return;
-      const selected=f.get('recurrence');
-      const dueDate=selected==='Deadline'?String(f.get('dueDate')||''):'';
-      if(selected==='Deadline'&&!dueDate){alert('Choose a due date.');return;}
-      const weekdays=selected==='Weekly-specific'?f.getAll('schoolWeekday').map(Number):[];
-      if(selected==='Weekly-specific'&&!weekdays.length){alert('Select at least one weekday.');return;}
-      const multiComplete=f.get('multiComplete')==='yes';
-      const requiredCompletions=multiComplete?Math.max(2,Math.min(30,Math.floor(Number(f.get('requiredCompletions')||2)))):1;
-      const deadlineType=study?'OnDate':normalizeDeadlineType(f.get('deadlineType'));
-      const changed=!item||old.recurrence!==selected||old.dueDate!==dueDate||old.deadlineType!==deadlineType||!!old.multiComplete!==multiComplete||Number(old.requiredCompletions||1)!==requiredCompletions;
-      const updated={...old,id:old.id||uid(),title,recurrence:selected,dueDate,deadlineType,priority:f.get('priority'),weekdays,multiComplete,requiredCompletions,...(study?{examId:old.examId||exam?.id||''}:{}) ,
-        completionCount:changed?0:schoolTaskCount(old),completionPeriod:changed?'':(old.completionPeriod||''),completedWeekdays:changed?[]:(Array.isArray(old.completedWeekdays)?old.completedWeekdays:[]),isCompleted:changed?false:!!old.isCompleted};
-      const list=study?subject.studyDays:subject.homework;
-      const index=list.findIndex(x=>x.id===updated.id);if(index<0)list.push(updated);else list[index]=updated;
-      save();closeModal();render();
-    });
-    const rec=$('select[name="recurrence"]',modalRoot),dateBox=$('#school-task-deadline',modalRoot),daysBox=$('#school-weekdays',modalRoot),multi=$('input[name="multiComplete"]',modalRoot),count=$('input[name="requiredCompletions"]',modalRoot);
-    const sync=()=>{if(dateBox)dateBox.hidden=rec.value!=='Deadline';if(daysBox)daysBox.hidden=rec.value!=='Weekly-specific';if(count)count.disabled=!multi.checked||rec.value==='Weekly-specific';};
-    rec?.addEventListener('change',sync);multi?.addEventListener('change',sync);sync();
-  }
-
-  function schoolExamForm(subject,exam=null){
-    const e=exam||{name:'',date:todayISO(),material:''};
-    modal(`${exam?'Edit':'Add'} Exam`,`${field('Exam name','name',e.name||'')}${field('Exam date','date',e.date||todayISO(),'date')}${area('Exam material / topics','material',e.material||'')}`,f=>{
-      const name=String(f.get('name')||'').trim(),date=String(f.get('date')||'');if(!name||!date){alert('Enter an exam name and date.');return;}
-      const data={...e,id:e.id||uid(),name,date,material:String(f.get('material')||'').trim()};
-      const i=subject.exams.findIndex(x=>x.id===data.id);if(i<0)subject.exams.push(data);else subject.exams[i]=data;
-      save();closeModal();render();
-    });
-  }
-
-  function schoolSubjectForm(subject=null){
-    const s=subject||{name:'',teacher:''};
-    modal(`${subject?'Edit':'Add'} Subject`,`${field('Subject name','name',s.name||'')}${field('Teacher name','teacher',s.teacher||'')}`,f=>{
-      const name=String(f.get('name')||'').trim();if(!name)return;
-      if(subject)Object.assign(subject,{name,teacher:String(f.get('teacher')||'').trim()});
-      else state.school.subjects.push({id:uid(),name,teacher:String(f.get('teacher')||'').trim(),homework:[],exams:[],studyDays:[]});
-      save();closeModal();render();
-    });
-  }
-
-  function schoolTimetableSettings(){
-    const days=state.school.schoolDays;
-    modal('School Timetable Settings',`
-      <p class="formhint">Choose the weekdays on which you have school. Each selected day has its own timetable and number of periods.</p>
-      <div class="weekday-grid">${WEEKDAYS.map((d,i)=>`<div class="weekday-check"><input type="checkbox" name="schoolDay" value="${i}" ${days.includes(i)?'checked':''}><label>${d}</label></div>`).join('')}</div>
-    `,f=>{
-      const selected=f.getAll('schoolDay').map(Number);if(!selected.length){alert('Select at least one school day.');return;}
-      state.school.schoolDays=selected;
-      selected.forEach(day=>{if(!Array.isArray(state.school.timetable[day]))state.school.timetable[day]=[];});
-      save();closeModal();render();
-    });
-  }
-
-  function schoolDayTimetableForm(day){
-    const existing=Array.isArray(state.school.timetable[day])?state.school.timetable[day]:[];
-    let drafts=existing.map(p=>({...p}));
-    const subjectOptions=[{value:'',label:'No subject'},...state.school.subjects.map(s=>({value:s.id,label:s.name}))];
-    const renderPeriods=()=>drafts.map((p,i)=>`<div class="school-period" data-period-index="${i}">
-      <div><label>Period name</label><input name="periodName" value="${esc(p.name||`Period ${i+1}`)}"></div>
-      <div><label>Subject</label><select name="periodSubject">${subjectOptions.map(o=>`<option value="${esc(o.value)}" ${o.value===(p.subjectId||'')?'selected':''}>${esc(o.label)}</option>`).join('')}</select></div>
-      <div><label>Start time</label><input type="time" name="periodStart" value="${esc(p.start||'08:00')}"></div>
-      <div><label>End time</label><input type="time" name="periodEnd" value="${esc(p.end||'08:45')}"></div>
-      <div class="actions" style="grid-column:1/-1"><button type="button" class="btn tiny danger" data-remove-school-period="${i}">Remove period</button></div>
-    </div>`).join('');
-    modal(`${WEEKDAYS[day]} Timetable`,`<div id="school-period-editor">${renderPeriods()}</div><button type="button" class="btn tiny secondary" id="add-school-period">+ Add period</button>`,f=>{
-      const rows=Array.from(modalRoot.querySelectorAll('.school-period')).map(el=>({id:existing[Number(el.dataset.periodIndex)]?.id||uid(),name:el.querySelector('[name="periodName"]').value.trim(),subjectId:el.querySelector('[name="periodSubject"]').value,start:el.querySelector('[name="periodStart"]').value,end:el.querySelector('[name="periodEnd"]').value}));
-      if(rows.some(p=>!p.name||!p.start||!p.end||p.end<=p.start)){alert('Each period needs a name, subject selection, start time, and end time later than its start.');return;}
-      state.school.timetable[day]=rows;save();closeModal();render();
-    });
-    const host=$('#school-period-editor',modalRoot);
-    $('#add-school-period',modalRoot).onclick=()=>{
-      const rows=Array.from(host.querySelectorAll('.school-period')).map(el=>({name:el.querySelector('[name="periodName"]').value,subjectId:el.querySelector('[name="periodSubject"]').value,start:el.querySelector('[name="periodStart"]').value,end:el.querySelector('[name="periodEnd"]').value}));
-      rows.push({name:`Period ${rows.length+1}`,subjectId:'',start:'08:00',end:'08:45'});drafts=rows;host.innerHTML=renderPeriods();wireRemove();
-    };
-    const wireRemove=()=>host.querySelectorAll('[data-remove-school-period]').forEach(btn=>btn.onclick=()=>{const rows=Array.from(host.querySelectorAll('.school-period')).map(el=>({name:el.querySelector('[name="periodName"]').value,subjectId:el.querySelector('[name="periodSubject"]').value,start:el.querySelector('[name="periodStart"]').value,end:el.querySelector('[name="periodEnd"]').value}));rows.splice(Number(btn.dataset.removeSchoolPeriod),1);drafts=rows;host.innerHTML=renderPeriods();wireRemove();});
-    wireRemove();
-  }
-
-  function completeSchoolTask(subject,kind,item){
-    const study=kind==='Study Day';
-    if(schoolTaskDone(item))return;
-    if(item.recurrence==='Deadline'&&!schoolTaskCanComplete(item,study)){
-      alert(study||item.deadlineType==='OnDate'?`This ${kind.toLowerCase()} can only be completed on ${dateLabel(item.dueDate)}.`:`This item can be completed only up to ${dateLabel(item.dueDate)}.`);return;
-    }
-    const count=schoolTaskCount(item),required=Math.max(1,Number(item.requiredCompletions||1));
-    if(count+1<required){item.completionCount=count+1;item.completionPeriod=schoolPeriodKey(item);save();render();return;}
-    item.completionCount=required;item.completionPeriod=schoolPeriodKey(item);item.isCompleted=true;save();render();
-  }
-
-  function schoolSubjectPage(subject){
-    const taskCard=(t,kind)=>{
-      const done=schoolTaskDone(t),count=schoolTaskCount(t),required=Math.max(1,Number(t.requiredCompletions||1));
-      const specific=t.recurrence==='Weekly-specific';
-      const deadline=t.recurrence==='Deadline';
-      const available=!deadline||schoolTaskCanComplete(t,kind==='Study Day');
-      const recurrenceLabel=specific?'Weekly (specific weekdays)':t.recurrence;
-      return `<article class="item ${deadline&&t.dueDate&&t.dueDate<todayISO()&&!done?'is-overdue':''}">
-        <b>${esc(t.title)}</b><div class="activity-meta"><span class="pill">${esc(recurrenceLabel)}</span><span class="pill">${esc(t.priority)} priority</span>${deadline?`<span class="pill">Due ${esc(dateLabel(t.dueDate))} · ${kind==='Study Day'||t.deadlineType==='OnDate'?'On the Date':'Until the Date'}</span>`:''}${specific?`<span class="pill">${t.weekdays.map(d=>WEEKDAYS[d].slice(0,3)).join(', ')}</span>`:''}</div>
-        ${done?'<div class="small done">✓ Completed</div>':`<div class="actions"><button class="btn tiny" data-school-complete="${subject.id}" data-kind="${kind}" data-id="${t.id}" ${available?'':'disabled'}>${required>1?`Completion ${count+1} of ${required}`:'Complete'}</button></div>${t.recurrence==='Weekly-specific'?`<div class="completion-progress">${count} / ${(t.weekdays||[]).length} selected weekdays completed this week.</div>`:required>1?`<div class="completion-progress">${count} / ${required} completions</div>`:''}${!available?`<div class="completion-progress">${kind==='Study Day'||t.deadlineType==='OnDate'?'Available only on the due date.':'The deadline has passed.'}</div>`:''}`}
-        <div class="actions"><button class="btn tiny secondary" data-school-edit="${subject.id}" data-kind="${kind}" data-id="${t.id}">Edit</button><button class="btn tiny danger" data-school-delete="${subject.id}" data-kind="${kind}" data-id="${t.id}">Delete</button></div>
-      </article>`;
-    };
-    return `<div class="topline"><button class="btn tiny secondary" data-school-back>← School</button><div class="actions"><button class="btn tiny secondary" data-school-edit-subject="${subject.id}">Edit subject</button><button class="btn tiny danger" data-school-delete-subject="${subject.id}">Delete subject</button></div></div>
-      <div class="panel"><h2>${esc(subject.name)}</h2><div class="sub">Teacher: ${esc(subject.teacher||'Not specified')}</div></div>
-      <div class="panel"><div class="topline"><h3>HOMEWORK</h3><button class="btn tiny" data-school-add="${subject.id}" data-kind="Homework">+ Add homework</button></div>${subject.homework.length?subject.homework.map(t=>taskCard(t,'Homework')).join(''):'<p class="empty">No homework yet.</p>'}</div>
-      <div class="panel"><div class="topline"><h3>EXAMS</h3><button class="btn tiny" data-school-add-exam="${subject.id}">+ Add exam</button></div>${subject.exams.length?subject.exams.map(e=>`<article class="item"><b>${esc(e.name)}</b><div class="sub small">${esc(dateLabel(e.date))}</div>${e.material?`<p class="text-content">${esc(e.material)}</p>`:''}<div class="actions"><button class="btn tiny secondary" data-school-edit-exam="${subject.id}" data-id="${e.id}">Edit</button><button class="btn tiny danger" data-school-delete-exam="${subject.id}" data-id="${e.id}">Delete</button><button class="btn tiny" data-school-add-study="${subject.id}" data-exam-id="${e.id}">+ Add study day</button></div></article>`).join(''):'<p class="empty">No exams yet.</p>'}</div>
-      <div class="panel"><div class="topline"><h3>STUDY DAYS</h3><span class="sub small">Linked to an exam</span></div>${subject.studyDays.length?subject.studyDays.map(t=>{const ex=byId(subject.exams,t.examId);return `<article class="item"><div class="sub small">Exam: ${esc(ex?.name||'Exam removed')}</div>${taskCard(t,'Study Day')}</article>`;}).join(''):'<p class="empty">No study days yet. Add one from an exam above.</p>'}</div>`;
-  }
-
-  function schoolPage(){
-    const days=state.school.schoolDays.slice().sort((a,b)=>a-b);
-    return `<div class="topline"><h2>School</h2><div class="actions"><button class="btn tiny secondary" data-school-calendar>School Calendar</button><button class="btn tiny secondary" data-school-timetable-settings>Timetable settings</button></div></div>
-      <div class="panel"><div class="topline"><h3>WEEKLY TIMETABLE</h3><span class="sub small">${days.length} school days</span></div>${days.map(day=>{const periods=state.school.timetable[day]||[];return `<div class="school-day-card"><div class="topline"><b>${WEEKDAYS[day]}</b><button class="btn tiny secondary" data-school-edit-day="${day}">Edit timetable (${periods.length} periods)</button></div>${periods.length?periods.map(p=>`<div class="item"><b>${esc(p.name)}</b><div class="sub small">${esc(p.start)}–${esc(p.end)} · ${esc(byId(state.school.subjects,p.subjectId)?.name||'No subject')}</div></div>`).join(''):'<p class="empty">No periods set for this day.</p>'}</div>`;}).join('')}</div>
-      <div class="panel"><div class="topline"><h3>SUBJECTS</h3><button class="btn tiny" data-school-add-subject>+ Add subject</button></div>${state.school.subjects.length?state.school.subjects.map(s=>`<details class="activity-section"><summary>${esc(s.name)} <span class="sub small">${esc(s.teacher||'Teacher not set')} · ${s.homework.length} homework · ${s.exams.length} exams</span></summary><div class="activity-section-content"><p class="note">Teacher: ${esc(s.teacher||'Not specified')}</p><div class="actions"><button class="btn tiny" data-school-open-subject="${s.id}">Open subject</button><button class="btn tiny secondary" data-school-edit-subject="${s.id}">Edit subject</button></div><div class="sub small">Homework: ${s.homework.filter(t=>!schoolTaskDone(t)).length} incomplete · Exams: ${s.exams.length} · Study days: ${s.studyDays.length}</div></div></details>`).join(''):'<p class="empty">Add your first subject to start organizing homework and exams.</p>'}</div>`;
-  }
-
-  let schoolCalendarCursor=new Date(),schoolCalendarSelected=todayISO();
-  function schoolCalendarEvents(date){
-    const events=[];
-    state.school.subjects.forEach(s=>{
-      s.exams.forEach(e=>{if(e.date===date)events.push({kind:'Exam',subject:s,item:e});});
-      s.homework.forEach(t=>{
-        const day=new Date(dateUTC(date)).getUTCDay();
-        const occurs=t.recurrence==='Daily'||(t.recurrence==='Weekly'&&day===0)||(t.recurrence==='Weekly-specific'&&(t.weekdays||[]).includes(day))||(t.recurrence==='Deadline'&&t.dueDate===date)||(t.recurrence==='One-time'&&t.dueDate===date);
-        if(occurs)events.push({kind:'Homework',subject:s,item:t});
-      });
-      s.studyDays.forEach(t=>{const day=new Date(dateUTC(date)).getUTCDay();const occurs=t.recurrence==='Daily'||(t.recurrence==='Weekly'&&day===0)||(t.recurrence==='Weekly-specific'&&(t.weekdays||[]).includes(day))||(t.recurrence==='Deadline'&&t.dueDate===date);if(occurs)events.push({kind:'Study Day',subject:s,item:t});});
-    });
-    return events;
-  }
-
-  function schoolCalendarPage(){
-    const y=schoolCalendarCursor.getFullYear(),m=schoolCalendarCursor.getMonth(),first=new Date(y,m,1),gridStart=new Date(y,m,1-first.getDay());let cells='';
-    for(let i=0;i<42;i++){
-      const d=new Date(gridStart);d.setDate(d.getDate()+i);const iso=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const events=schoolCalendarEvents(iso);
-      cells+=`<button class="calendar-day ${d.getMonth()!==m?'outside':''} ${iso===todayISO()?'today':''} ${iso===schoolCalendarSelected?'selected':''}" data-school-date="${iso}"><div class="day-number">${d.getDate()}</div>${events.slice(0,3).map(e=>`<span class="calendar-chip event">${e.kind==='Exam'?'◆':e.kind==='Study Day'?'◉':'●'} ${esc(e.item.name||e.item.title)}</span>`).join('')}${events.length>3?`<span class="calendar-more">+${events.length-3} more</span>`:''}</button>`;
-    }
-    const selected=schoolCalendarEvents(schoolCalendarSelected);
-    return `<div class="topline"><button class="btn tiny secondary" data-school-back>← School</button><h2>School Calendar</h2></div><div class="calendar-toolbar"><div class="actions" style="margin:0"><button class="btn tiny secondary" data-school-cal-prev>‹</button><button class="btn tiny secondary" data-school-cal-today>Today</button><button class="btn tiny secondary" data-school-cal-next>›</button></div><div class="calendar-heading">${esc(monthTitle(schoolCalendarCursor))}</div></div><div class="calendar-weekdays"><div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div></div><div class="calendar-grid">${cells}</div><div class="panel"><h3>Selected date · ${esc(dateLabel(schoolCalendarSelected))}</h3>${selected.length?selected.map(e=>`<div class="school-calendar-event"><b>${e.kind}: ${esc(e.item.name||e.item.title)}</b><div class="sub small">${esc(e.subject.name)}</div>${e.kind==='Exam'&&e.item.material?`<p class="text-content">${esc(e.item.material)}</p>`:''}<div class="actions"><button class="btn tiny secondary" data-school-open-subject="${e.subject.id}">Open subject</button></div></div>`).join(''):'<p class="empty">No school events on this date.</p>'}</div>`;
-  }
-
   function settingsPage(){
     return `
       <div class="panel">
@@ -2494,7 +2277,6 @@
       ['calendar','Calendar'],
       ['stats','Stats'],
       ['confidants','Confidants'],
-      ['school','School'],
       ['settings','Settings'],
       ['backup','Backup']
     ].map(([k,v])=>`
@@ -2526,7 +2308,6 @@
       tab==='calendar'?calendarPage():
       tab==='stats'?statsPage():
       tab==='confidants'?confPage():
-      tab==='school'?schoolPage():
       tab==='settings'?settingsPage():
       backupPage();
   }
@@ -2552,27 +2333,6 @@
       render();
       return;
     }
-
-    if(b.dataset.schoolBack){tab='school';render();return;}
-    if(b.hasAttribute('data-school-add-subject')){schoolSubjectForm();return;}
-    if(b.dataset.schoolOpenSubject){const s=byId(state.school.subjects,b.dataset.schoolOpenSubject);if(s){activeConfidant=null;activeGroup=null;view.innerHTML=schoolSubjectPage(s);}return;}
-    if(b.dataset.schoolEditSubject){const s=byId(state.school.subjects,b.dataset.schoolEditSubject);if(s)schoolSubjectForm(s);return;}
-    if(b.dataset.schoolDeleteSubject){const s=byId(state.school.subjects,b.dataset.schoolDeleteSubject);if(s&&confirm(`Delete subject "${s.name}" and its school records?`)){state.school.subjects=state.school.subjects.filter(x=>x.id!==s.id);Object.keys(state.school.timetable).forEach(day=>state.school.timetable[day].forEach(p=>{if(p.subjectId===s.id)p.subjectId='';}));save();render();}return;}
-    if(b.dataset.schoolAdd){const s=byId(state.school.subjects,b.dataset.schoolAdd);if(s)schoolTaskForm(s,b.dataset.kind);return;}
-    if(b.dataset.schoolEdit){const s=byId(state.school.subjects,b.dataset.schoolEdit);const list=s?(b.dataset.kind==='Study Day'?s.studyDays:s.homework):[];const t=byId(list,b.dataset.id);if(s&&t)schoolTaskForm(s,b.dataset.kind,t);return;}
-    if(b.dataset.schoolDelete){const s=byId(state.school.subjects,b.dataset.schoolDelete);const study=b.dataset.kind==='Study Day';const list=s?(study?s.studyDays:s.homework):[];if(s&&confirm(`Delete this ${b.dataset.kind.toLowerCase()}?`)){const t=byId(list,b.dataset.id);if(t){const target=study?s.studyDays:s.homework;const i=target.findIndex(x=>x.id===t.id);if(i>=0)target.splice(i,1);}save();render();}return;}
-    if(b.dataset.schoolComplete){const s=byId(state.school.subjects,b.dataset.schoolComplete);const study=b.dataset.kind==='Study Day';const t=s?byId(study?s.studyDays:s.homework,b.dataset.id):null;if(s&&t)completeSchoolTask(s,b.dataset.kind,t);return;}
-    if(b.dataset.schoolAddExam){const s=byId(state.school.subjects,b.dataset.schoolAddExam);if(s)schoolExamForm(s);return;}
-    if(b.dataset.schoolEditExam){const s=byId(state.school.subjects,b.dataset.schoolEditExam);const exam=s?byId(s.exams,b.dataset.id):null;if(s&&exam)schoolExamForm(s,exam);return;}
-    if(b.dataset.schoolDeleteExam){const s=byId(state.school.subjects,b.dataset.schoolDeleteExam);const exam=s?byId(s.exams,b.dataset.id):null;if(s&&exam&&confirm('Delete this exam? Its linked study days will remain but will show that the exam was removed.')){s.exams=s.exams.filter(x=>x.id!==exam.id);save();render();}return;}
-    if(b.dataset.schoolAddStudy){const s=byId(state.school.subjects,b.dataset.schoolAddStudy);const exam=s?byId(s.exams,b.dataset.examId):null;if(s&&exam)schoolTaskForm(s,'Study Day',null,exam);return;}
-    if(b.dataset.schoolTimetableSettings){schoolTimetableSettings();return;}
-    if(b.dataset.schoolEditDay!=null){schoolDayTimetableForm(Number(b.dataset.schoolEditDay));return;}
-    if(b.hasAttribute('data-school-calendar')){schoolCalendarCursor=new Date();schoolCalendarSelected=todayISO();view.innerHTML=schoolCalendarPage();return;}
-    if(b.hasAttribute('data-school-cal-prev')){schoolCalendarCursor.setMonth(schoolCalendarCursor.getMonth()-1);view.innerHTML=schoolCalendarPage();return;}
-    if(b.hasAttribute('data-school-cal-next')){schoolCalendarCursor.setMonth(schoolCalendarCursor.getMonth()+1);view.innerHTML=schoolCalendarPage();return;}
-    if(b.hasAttribute('data-school-cal-today')){schoolCalendarCursor=new Date();schoolCalendarSelected=todayISO();view.innerHTML=schoolCalendarPage();return;}
-    if(b.dataset.schoolDate){schoolCalendarSelected=b.dataset.schoolDate;view.innerHTML=schoolCalendarPage();return;}
 
     if(b.dataset.addActivity){
       activityForm(b.dataset.addActivity);
@@ -3101,11 +2861,6 @@
       state.calendarTags=Array.isArray(state.calendarTags)?state.calendarTags:[];
       state.confidants=Array.isArray(state.confidants)?state.confidants:[];
       state.groups=Array.isArray(state.groups)?state.groups:[];
-      state.school=state.school&&typeof state.school==='object'?state.school:{schoolDays:[1,2,3,4,5],subjects:[],timetable:{}};
-      state.school.schoolDays=Array.isArray(state.school.schoolDays)?state.school.schoolDays:[1,2,3,4,5];
-      state.school.subjects=Array.isArray(state.school.subjects)?state.school.subjects:[];
-      state.school.timetable=state.school.timetable&&typeof state.school.timetable==='object'?state.school.timetable:{};
-      state.school.subjects=state.school.subjects.map(s=>({...s,id:s.id||uid(),name:String(s.name||'Subject'),teacher:String(s.teacher||''),homework:(Array.isArray(s.homework)?s.homework:[]).map(t=>normalizeSchoolTask(t,false)),exams:(Array.isArray(s.exams)?s.exams:[]).map(e=>({...e,id:e.id||uid()})),studyDays:(Array.isArray(s.studyDays)?s.studyDays:[]).map(t=>normalizeSchoolTask(t,true))}));
 
       state.tasks.forEach(a=>{
         if(a.recurrence==='Deadline')a.deadlineType=normalizeDeadlineType(a.deadlineType);
